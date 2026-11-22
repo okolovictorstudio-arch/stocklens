@@ -33,7 +33,7 @@ import {
   calculateRSI,
   calculateMACD,
 } from "@/lib/indicators";
-import type { CandleDataPoint, TimeRange } from "@/types/stock";
+import type { CandleDataPoint, TimeRange, Market } from "@/types/stock";
 
 interface PriceChartProps {
   symbol: string;
@@ -43,9 +43,12 @@ interface PriceChartProps {
   initialRateLimited?: boolean;
   initialErrorMessage?: string;
   isMockData?: boolean;
+  market?: Market;
+  lastUpdated?: string;
 }
 
-const RANGES: TimeRange[] = ["1D", "1W", "1M", "6M", "1Y", "5Y"];
+const US_RANGES: TimeRange[] = ["1D", "1W", "1M", "6M", "1Y", "5Y"];
+const NGX_RANGES: TimeRange[] = ["1M", "6M", "1Y", "2Y"];
 
 export function PriceChart({
   symbol,
@@ -55,7 +58,13 @@ export function PriceChart({
   initialRateLimited = false,
   initialErrorMessage,
   isMockData = false,
+  market = "US",
+  lastUpdated,
 }: PriceChartProps) {
+  const isNG = market === "NG";
+  const currencySym = isNG ? "₦" : "$";
+  const availableRanges = isNG ? NGX_RANGES : US_RANGES;
+
   const { resolvedTheme } = useTheme();
   const isDark = resolvedTheme === "dark";
 
@@ -69,10 +78,29 @@ export function PriceChart({
   const rsiChartRef = React.useRef<IChartApi | null>(null);
   const macdChartRef = React.useRef<IChartApi | null>(null);
 
-  // State
-  const [chartType, setChartType] = React.useState<"candlestick" | "line">("candlestick");
-  const [activeRange, setActiveRange] = React.useState<TimeRange>(initialRange);
-  const [candles, setCandles] = React.useState<CandleDataPoint[]>(initialCandles);
+  // State: NGX is always LINE (area) chart of closes only
+  const [chartType, setChartType] = React.useState<"candlestick" | "line">(
+    isNG ? "line" : "candlestick"
+  );
+  const [activeRange, setActiveRange] = React.useState<TimeRange>(
+    isNG && (initialRange === "1D" || initialRange === "1W" || initialRange === "5Y")
+      ? "1M"
+      : initialRange
+  );
+  const [rangeCandles, setRangeCandles] = React.useState<CandleDataPoint[] | null>(null);
+  const [rangeLastUpdated, setRangeLastUpdated] = React.useState<string | null>(null);
+  const [prevSymbol, setPrevSymbol] = React.useState(symbol);
+
+  // Reset local range overrides when navigating to a new ticker
+  if (prevSymbol !== symbol) {
+    setPrevSymbol(symbol);
+    setRangeCandles(null);
+    setRangeLastUpdated(null);
+  }
+
+  const candles = rangeCandles ?? initialCandles;
+  const lastUpdatedDate = rangeLastUpdated ?? lastUpdated;
+
   const [isLoading, setIsLoading] = React.useState(false);
   const [rateLimited, setRateLimited] = React.useState(initialRateLimited);
   const [errorMessage, setErrorMessage] = React.useState(initialErrorMessage);
@@ -86,17 +114,35 @@ export function PriceChart({
   const [showEMA20, setShowEMA20] = React.useState(false);
   const [showVolume, setShowVolume] = React.useState(false);
 
-  // Oscillators in separate panes
+  // Oscillators in separate panes (US only)
   const [showRSI, setShowRSI] = React.useState(false);
   const [showMACD, setShowMACD] = React.useState(false);
 
-  // Locally calculated indicators (instant, 0 API credits)
-  const sma20Data = React.useMemo(() => calculateSMA(candles, 20), [candles]);
-  const sma50Data = React.useMemo(() => calculateSMA(candles, 50), [candles]);
-  const sma200Data = React.useMemo(() => calculateSMA(candles, 200), [candles]);
-  const ema20Data = React.useMemo(() => calculateEMA(candles, 20), [candles]);
-  const rsi14Data = React.useMemo(() => calculateRSI(candles, 14), [candles]);
-  const macdData = React.useMemo(() => calculateMACD(candles, 12, 26, 9), [candles]);
+  // Locally calculated indicators (instant, 0 API credits; US only because NGX feed omits unchanged days)
+  const sma20Data = React.useMemo(
+    () => (isNG ? [] : calculateSMA(candles, 20)),
+    [candles, isNG]
+  );
+  const sma50Data = React.useMemo(
+    () => (isNG ? [] : calculateSMA(candles, 50)),
+    [candles, isNG]
+  );
+  const sma200Data = React.useMemo(
+    () => (isNG ? [] : calculateSMA(candles, 200)),
+    [candles, isNG]
+  );
+  const ema20Data = React.useMemo(
+    () => (isNG ? [] : calculateEMA(candles, 20)),
+    [candles, isNG]
+  );
+  const rsi14Data = React.useMemo(
+    () => (isNG ? [] : calculateRSI(candles, 14)),
+    [candles, isNG]
+  );
+  const macdData = React.useMemo(
+    () => (isNG ? [] : calculateMACD(candles, 12, 26, 9)),
+    [candles, isNG]
+  );
 
   // Range change handler
   const handleRangeChange = async (newRange: TimeRange) => {
@@ -106,24 +152,30 @@ export function PriceChart({
     setErrorMessage(undefined);
 
     try {
+      const marketParam = isNG ? "&market=NG" : "&market=US";
       const res = await fetch(
-        `/api/candles?symbol=${encodeURIComponent(symbol)}&range=${newRange}&basePrice=${basePrice}`
+        `/api/candles?symbol=${encodeURIComponent(symbol)}&range=${newRange}&basePrice=${basePrice}${marketParam}`
       );
       if (res.ok) {
         const data = await res.json();
         if (data.candles && data.candles.length > 0) {
-          setCandles(data.candles);
+          setRangeCandles(data.candles);
           setErrorMessage(undefined);
+          if (data.lastUpdated) {
+            setRangeLastUpdated(data.lastUpdated);
+          }
         } else {
           // If no candles for this range, keep existing candles visible so chart doesn't break
           setErrorMessage(
             data.errorMessage ||
-              `Intraday chart (${newRange}) is not available on the free market data plan. Try 1M, 6M, 1Y, or 5Y to see the price history.`
+              (isNG
+                ? "Price history is not available for this range."
+                : `Intraday chart (${newRange}) is not available on the free market data plan. Try 1M, 6M, 1Y, or 5Y to see the price history.`)
           );
         }
         setRateLimited(Boolean(data.isRateLimited));
         if (data.isRateLimited) {
-          setErrorMessage(data.errorMessage || "Twelve Data rate limit reached (8 calls/min).");
+          setErrorMessage(data.errorMessage || "Provider rate limit reached.");
         } else if (!data.isAvailable && data.errorMessage) {
           setErrorMessage(data.errorMessage);
         }
@@ -131,7 +183,9 @@ export function PriceChart({
     } catch (err) {
       console.error("Failed to fetch range candles:", err);
       setErrorMessage(
-        `Intraday chart (${newRange}) is not available on the free market data plan. Try 1M, 6M, 1Y, or 5Y to see the price history.`
+        isNG
+          ? "Price history could not be updated at this time."
+          : `Intraday chart (${newRange}) is not available on the free market data plan. Try 1M, 6M, 1Y, or 5Y to see the price history.`
       );
     } finally {
       setIsLoading(false);
@@ -171,11 +225,20 @@ export function PriceChart({
       },
       rightPriceScale: {
         borderColor: isDark ? "rgba(255, 255, 255, 0.08)" : "#e4e4e7",
-        scaleMargins: { top: 0.1, bottom: showVolume ? 0.22 : 0.1 },
+        scaleMargins: { top: 0.1, bottom: !isNG && showVolume ? 0.22 : 0.1 },
       },
+      localization: isNG
+        ? {
+            priceFormatter: (val: number) =>
+              `₦${val.toLocaleString(undefined, {
+                minimumFractionDigits: 0,
+                maximumFractionDigits: 2,
+              })}`,
+          }
+        : undefined,
       timeScale: {
         borderColor: isDark ? "rgba(255, 255, 255, 0.08)" : "#e4e4e7",
-        timeVisible: activeRange === "1D" || activeRange === "1W",
+        timeVisible: !isNG && (activeRange === "1D" || activeRange === "1W"),
         secondsVisible: false,
       },
     });
@@ -190,8 +253,8 @@ export function PriceChart({
       close: c.close,
     }));
 
-    // Volume series (subtle at base of main chart)
-    if (showVolume) {
+    // Volume series (subtle at base of main chart, US only)
+    if (!isNG && showVolume) {
       const volumeSeries = chart.addSeries(HistogramSeries, {
         color: isDark ? "rgba(16, 185, 129, 0.2)" : "rgba(16, 185, 129, 0.25)",
         priceFormat: { type: "volume" },
@@ -216,8 +279,8 @@ export function PriceChart({
       volumeSeries.setData(volumeData);
     }
 
-    // Price Series
-    if (chartType === "candlestick") {
+    // Price Series: For NGX, always AreaSeries of closes only
+    if (!isNG && chartType === "candlestick") {
       const candleSeries = chart.addSeries(CandlestickSeries, {
         upColor: "#10b981",
         downColor: "#ef4444",
@@ -233,12 +296,22 @@ export function PriceChart({
         bottomColor: "transparent",
         lineColor: "#10b981",
         lineWidth: 2,
+        priceFormat: isNG
+          ? {
+              type: "custom",
+              formatter: (price: number) =>
+                `₦${price.toLocaleString(undefined, {
+                  minimumFractionDigits: 0,
+                  maximumFractionDigits: 2,
+                })}`,
+            }
+          : undefined,
       });
       areaSeries.setData(formattedCandles.map((c) => ({ time: c.time, value: c.close })));
     }
 
-    // SMA 20 Overlay (Amber)
-    if (showSMA20 && sma20Data.length > 0) {
+    // SMA 20 Overlay (Amber, US only)
+    if (!isNG && showSMA20 && sma20Data.length > 0) {
       const s20 = chart.addSeries(LineSeries, {
         color: "#f59e0b",
         lineWidth: 2,
@@ -247,8 +320,8 @@ export function PriceChart({
       s20.setData(sma20Data.map((d) => ({ time: d.time as UTCTimestamp, value: d.value })));
     }
 
-    // SMA 50 Overlay (Blue)
-    if (showSMA50 && sma50Data.length > 0) {
+    // SMA 50 Overlay (Blue, US only)
+    if (!isNG && showSMA50 && sma50Data.length > 0) {
       const s50 = chart.addSeries(LineSeries, {
         color: "#3b82f6",
         lineWidth: 2,
@@ -257,8 +330,8 @@ export function PriceChart({
       s50.setData(sma50Data.map((d) => ({ time: d.time as UTCTimestamp, value: d.value })));
     }
 
-    // SMA 200 Overlay (Purple)
-    if (showSMA200 && sma200Data.length > 0) {
+    // SMA 200 Overlay (Purple, US only)
+    if (!isNG && showSMA200 && sma200Data.length > 0) {
       const s200 = chart.addSeries(LineSeries, {
         color: "#a855f7",
         lineWidth: 2,
@@ -267,8 +340,8 @@ export function PriceChart({
       s200.setData(sma200Data.map((d) => ({ time: d.time as UTCTimestamp, value: d.value })));
     }
 
-    // EMA 20 Overlay (Cyan)
-    if (showEMA20 && ema20Data.length > 0) {
+    // EMA 20 Overlay (Cyan, US only)
+    if (!isNG && showEMA20 && ema20Data.length > 0) {
       const e20 = chart.addSeries(LineSeries, {
         color: "#06b6d4",
         lineWidth: 2,
@@ -279,32 +352,24 @@ export function PriceChart({
 
     chart.timeScale().fitContent();
 
-    // Crosshair inspection
+    // Crosshair inspection tracking
     chart.subscribeCrosshairMove((param) => {
-      if (
-        !param.time ||
-        !param.point ||
-        param.point.x < 0 ||
-        param.point.x > container.clientWidth ||
-        param.point.y < 0 ||
-        param.point.y > 380
-      ) {
+      if (!param.time || param.point === undefined) {
         setHoveredPoint(null);
         return;
       }
-
       const match = candles.find((c) => c.time === param.time);
       if (match) {
         setHoveredPoint(match);
       }
     });
 
+    // Resize Observer
     const resizeObserver = new ResizeObserver((entries) => {
       for (const entry of entries) {
         const width = entry.contentRect.width;
         if (width > 0 && mainChartRef.current) {
-          const height = width < 640 ? 280 : 380;
-          mainChartRef.current.applyOptions({ width, height });
+          mainChartRef.current.applyOptions({ width });
         }
       }
     });
@@ -316,8 +381,8 @@ export function PriceChart({
       mainChartRef.current = null;
     };
   }, [
-    candles,
     chartType,
+    candles,
     isDark,
     activeRange,
     showSMA20,
@@ -329,17 +394,18 @@ export function PriceChart({
     sma50Data,
     sma200Data,
     ema20Data,
+    isNG,
   ]);
 
-  // Separate Pane: RSI (14)
+  // Separate Pane: RSI (14, US only)
   React.useEffect(() => {
-    if (!showRSI || !rsiContainerRef.current) return;
+    if (isNG || !showRSI || !rsiContainerRef.current) return;
     const container = rsiContainerRef.current;
     container.innerHTML = "";
 
     const rsiChart = createChart(container, {
       width: container.clientWidth,
-      height: 140,
+      height: 120,
       layout: {
         background: { type: ColorType.Solid, color: "transparent" },
         textColor: isDark ? "#a1a1aa" : "#71717a",
@@ -362,27 +428,10 @@ export function PriceChart({
     const rsiSeries = rsiChart.addSeries(LineSeries, {
       color: "#8b5cf6",
       lineWidth: 2,
+      priceFormat: { type: "custom", formatter: (val: number) => val.toFixed(1) },
     });
+
     rsiSeries.setData(rsi14Data.map((d) => ({ time: d.time as UTCTimestamp, value: d.value })));
-
-    // 70 Overbought and 30 Oversold reference lines
-    rsiSeries.createPriceLine({
-      price: 70,
-      color: isDark ? "rgba(239, 68, 68, 0.6)" : "rgba(239, 68, 68, 0.7)",
-      lineWidth: 1,
-      lineStyle: 2,
-      axisLabelVisible: true,
-      title: "Overbought (70)",
-    });
-    rsiSeries.createPriceLine({
-      price: 30,
-      color: isDark ? "rgba(16, 185, 129, 0.6)" : "rgba(16, 185, 129, 0.7)",
-      lineWidth: 1,
-      lineStyle: 2,
-      axisLabelVisible: true,
-      title: "Oversold (30)",
-    });
-
     rsiChart.timeScale().fitContent();
 
     const resizeObserver = new ResizeObserver((entries) => {
@@ -400,11 +449,11 @@ export function PriceChart({
       rsiChart.remove();
       rsiChartRef.current = null;
     };
-  }, [showRSI, rsi14Data, isDark]);
+  }, [showRSI, rsi14Data, isDark, isNG]);
 
-  // Separate Pane: MACD (12, 26, 9)
+  // Separate Pane: MACD (12, 26, 9, US only)
   React.useEffect(() => {
-    if (!showMACD || !macdContainerRef.current) return;
+    if (isNG || !showMACD || !macdContainerRef.current) return;
     const container = macdContainerRef.current;
     container.innerHTML = "";
 
@@ -472,7 +521,7 @@ export function PriceChart({
       macdChart.remove();
       macdChartRef.current = null;
     };
-  }, [showMACD, macdData, isDark]);
+  }, [showMACD, macdData, isDark, isNG]);
 
   const latestCandle = candles[candles.length - 1] || null;
   const inspected = hoveredPoint || latestCandle;
@@ -487,7 +536,7 @@ export function PriceChart({
             <span className="leading-snug">{errorMessage}</span>
           </div>
           <div className="flex items-center gap-2 shrink-0 self-end sm:self-auto">
-            {activeRange === "1D" || activeRange === "1W" ? (
+            {!isNG && (activeRange === "1D" || activeRange === "1W") ? (
               <Button
                 variant="outline"
                 size="sm"
@@ -511,65 +560,81 @@ export function PriceChart({
         </div>
       )}
 
-      {/* Demo / Sample data notice */}
+      {/* Demo / Sample data notice (local dev only) */}
       {isMockData && !errorMessage && (
         <div className="flex items-center gap-2 rounded-lg border border-border/80 bg-muted/40 px-3 py-1.5 text-xs text-muted-foreground">
           <Clock className="size-3.5 text-muted-foreground" />
-          <span>Showing local preview candles. Configure <code className="font-mono text-[11px] text-foreground">TWELVE_DATA_API_KEY</code> for live market historical data.</span>
+          <span>
+            Showing local preview prices. Configure{" "}
+            <code className="font-mono text-[11px] text-foreground">
+              {isNG ? "ITICK_API_KEY" : "TWELVE_DATA_API_KEY"}
+            </code>{" "}
+            for live market historical data.
+          </span>
         </div>
       )}
 
       {/* Controls Bar: Type toggle & Range buttons */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-border/60 pb-3">
         <div className="flex items-center gap-2">
-          <div className="inline-flex rounded-xl border border-border bg-muted/40 p-1">
-            <button
-              onClick={() => setChartType("candlestick")}
-              className={`inline-flex min-h-[44px] items-center gap-1.5 rounded-lg px-3 py-2 text-sm font-medium transition-colors cursor-pointer ${
-                chartType === "candlestick"
-                  ? "bg-background text-foreground shadow-2xs font-semibold"
-                  : "text-muted-foreground hover:text-foreground"
-              }`}
-            >
-              <CandlestickChart className="size-4" />
-              <span>Candles</span>
-            </button>
-            <button
-              onClick={() => setChartType("line")}
-              className={`inline-flex min-h-[44px] items-center gap-1.5 rounded-lg px-3 py-2 text-sm font-medium transition-colors cursor-pointer ${
-                chartType === "line"
-                  ? "bg-background text-foreground shadow-2xs font-semibold"
-                  : "text-muted-foreground hover:text-foreground"
-              }`}
-            >
-              <LineChartIcon className="size-4" />
+          {/* For US: Candles & Line toggle. For NGX: Candles toggle is disabled/hidden */}
+          {!isNG ? (
+            <div className="inline-flex rounded-xl border border-border bg-muted/40 p-1">
+              <button
+                onClick={() => setChartType("candlestick")}
+                className={`inline-flex min-h-[44px] items-center gap-1.5 rounded-lg px-3 py-2 text-sm font-medium transition-colors cursor-pointer ${
+                  chartType === "candlestick"
+                    ? "bg-background text-foreground shadow-2xs font-semibold"
+                    : "text-muted-foreground hover:text-foreground"
+                }`}
+              >
+                <CandlestickChart className="size-4" />
+                <span>Candles</span>
+              </button>
+              <button
+                onClick={() => setChartType("line")}
+                className={`inline-flex min-h-[44px] items-center gap-1.5 rounded-lg px-3 py-2 text-sm font-medium transition-colors cursor-pointer ${
+                  chartType === "line"
+                    ? "bg-background text-foreground shadow-2xs font-semibold"
+                    : "text-muted-foreground hover:text-foreground"
+                }`}
+              >
+                <LineChartIcon className="size-4" />
+                <span>Line</span>
+              </button>
+            </div>
+          ) : (
+            <div className="inline-flex items-center gap-1.5 rounded-xl border border-border bg-muted/40 px-3.5 py-2 text-sm font-semibold text-foreground">
+              <LineChartIcon className="size-4 text-emerald-500" />
               <span>Line</span>
-            </button>
-          </div>
+            </div>
+          )}
 
-          <button
-            onClick={() => setShowAdvancedTools((v) => !v)}
-            className={`inline-flex min-h-[44px] items-center gap-2 rounded-xl px-3.5 py-2 text-sm font-medium transition-colors cursor-pointer border ${
-              showAdvancedTools
-                ? "bg-foreground/10 border-foreground/30 text-foreground font-semibold"
-                : "border-border text-muted-foreground hover:bg-muted hover:text-foreground"
-            }`}
-            aria-expanded={showAdvancedTools}
-            title="Toggle technical indicators (SMA, EMA, RSI, MACD, Volume)"
-          >
-            <SlidersHorizontal className="size-4" />
-            <span>Advanced tools</span>
-            <ChevronDown
-              className={`size-4 transition-transform duration-200 ${
-                showAdvancedTools ? "rotate-180" : ""
+          {!isNG && (
+            <button
+              onClick={() => setShowAdvancedTools((v) => !v)}
+              className={`inline-flex min-h-[44px] items-center gap-2 rounded-xl px-3.5 py-2 text-sm font-medium transition-colors cursor-pointer border ${
+                showAdvancedTools
+                  ? "bg-foreground/10 border-foreground/30 text-foreground font-semibold"
+                  : "border-border text-muted-foreground hover:bg-muted hover:text-foreground"
               }`}
-            />
-          </button>
+              aria-expanded={showAdvancedTools}
+              title="Toggle technical indicators (SMA, EMA, RSI, MACD, Volume)"
+            >
+              <SlidersHorizontal className="size-4" />
+              <span>Advanced tools</span>
+              <ChevronDown
+                className={`size-4 transition-transform duration-200 ${
+                  showAdvancedTools ? "rotate-180" : ""
+                }`}
+              />
+            </button>
+          )}
         </div>
 
-        {/* Range Buttons - Stay one row and scroll horizontally if needed */}
+        {/* Range Buttons */}
         <div className="overflow-x-auto no-scrollbar flex items-center gap-1.5 py-1 shrink-0 w-full sm:w-auto">
-          {RANGES.map((range) => {
+          {availableRanges.map((range) => {
             const isActive = activeRange === range;
             return (
               <button
@@ -589,8 +654,8 @@ export function PriceChart({
         </div>
       </div>
 
-      {/* Indicator Overlay & Oscillator Toggles Strip (Shown only when Advanced tools is open) */}
-      {showAdvancedTools && (
+      {/* Indicator Overlay & Oscillator Toggles Strip (Shown only for US when Advanced tools is open) */}
+      {!isNG && showAdvancedTools && (
         <div className="flex flex-wrap items-center justify-between gap-3 pt-2 pb-1 animate-in fade-in slide-in-from-top-1 duration-200">
           <div className="flex flex-wrap items-center gap-2 text-sm">
             <span className="text-sm font-medium text-muted-foreground mr-1 flex items-center gap-1.5">
@@ -655,110 +720,132 @@ export function PriceChart({
               </TooltipContent>
             </Tooltip>
 
-            {/* EMA 20 */}
-            <Tooltip>
-              <TooltipTrigger
-                onClick={() => setShowEMA20((v) => !v)}
-                className={`inline-flex min-h-[44px] items-center gap-2 px-3 py-2 rounded-xl text-sm font-medium border transition-colors cursor-pointer ${
-                  showEMA20
-                    ? "bg-cyan-500/15 border-cyan-500/50 text-cyan-700 dark:text-cyan-300 font-semibold"
-                    : "border-border text-muted-foreground hover:bg-muted"
-                }`}
-              >
-                <span className="size-2 rounded-full bg-cyan-500" />
-                EMA 20
-              </TooltipTrigger>
-              <TooltipContent className="max-w-xs text-sm">
-                <p className="font-semibold text-foreground">20-Day Exponential Moving Average</p>
-                <p className="text-muted-foreground mt-1">Places greater weight on recent candles, reacting faster to sudden momentum shifts.</p>
-              </TooltipContent>
-            </Tooltip>
+            {/* EMA & Volume: US only (hidden/disabled for NGX) */}
+            {!isNG && (
+              <>
+                {/* EMA 20 */}
+                <Tooltip>
+                  <TooltipTrigger
+                    onClick={() => setShowEMA20((v) => !v)}
+                    className={`inline-flex min-h-[44px] items-center gap-2 px-3 py-2 rounded-xl text-sm font-medium border transition-colors cursor-pointer ${
+                      showEMA20
+                        ? "bg-cyan-500/15 border-cyan-500/50 text-cyan-700 dark:text-cyan-300 font-semibold"
+                        : "border-border text-muted-foreground hover:bg-muted"
+                    }`}
+                  >
+                    <span className="size-2 rounded-full bg-cyan-500" />
+                    EMA 20
+                  </TooltipTrigger>
+                  <TooltipContent className="max-w-xs text-sm">
+                    <p className="font-semibold text-foreground">20-Day Exponential Moving Average</p>
+                    <p className="text-muted-foreground mt-1">Places greater weight on recent candles, reacting faster to sudden momentum shifts.</p>
+                  </TooltipContent>
+                </Tooltip>
 
-            {/* Volume */}
-            <Tooltip>
-              <TooltipTrigger
-                onClick={() => setShowVolume((v) => !v)}
-                className={`inline-flex min-h-[44px] items-center gap-2 px-3 py-2 rounded-xl text-sm font-medium border transition-colors cursor-pointer ${
-                  showVolume
-                    ? "bg-emerald-500/15 border-emerald-500/50 text-emerald-700 dark:text-emerald-300 font-semibold"
-                    : "border-border text-muted-foreground hover:bg-muted"
-                }`}
-              >
-                Volume
-              </TooltipTrigger>
-              <TooltipContent className="max-w-xs text-sm">
-                <p className="font-semibold text-foreground">Trading Volume</p>
-                <p className="text-muted-foreground mt-1">Shows number of shares bought and sold. High volume validates price breakout moves.</p>
-              </TooltipContent>
-            </Tooltip>
+                {/* Volume */}
+                <Tooltip>
+                  <TooltipTrigger
+                    onClick={() => setShowVolume((v) => !v)}
+                    className={`inline-flex min-h-[44px] items-center gap-2 px-3 py-2 rounded-xl text-sm font-medium border transition-colors cursor-pointer ${
+                      showVolume
+                        ? "bg-emerald-500/15 border-emerald-500/50 text-emerald-700 dark:text-emerald-300 font-semibold"
+                        : "border-border text-muted-foreground hover:bg-muted"
+                    }`}
+                  >
+                    Volume
+                  </TooltipTrigger>
+                  <TooltipContent className="max-w-xs text-sm">
+                    <p className="font-semibold text-foreground">Trading Volume</p>
+                    <p className="text-muted-foreground mt-1">Shows number of shares bought and sold. High volume validates price breakout moves.</p>
+                  </TooltipContent>
+                </Tooltip>
+              </>
+            )}
           </div>
 
-          {/* Oscillators: RSI & MACD toggles */}
-          <div className="flex items-center gap-2 text-sm">
-            <span className="text-sm font-medium text-muted-foreground mr-1">Panes:</span>
+          {/* Oscillators: RSI & MACD toggles (US only) */}
+          {!isNG && (
+            <div className="flex items-center gap-2 text-sm">
+              <span className="text-sm font-medium text-muted-foreground mr-1">Panes:</span>
 
-            {/* RSI (14) */}
-            <Tooltip>
-              <TooltipTrigger
-                onClick={() => setShowRSI((v) => !v)}
-                className={`inline-flex min-h-[44px] items-center gap-2 px-3.5 py-2 rounded-xl text-sm font-medium border transition-colors cursor-pointer ${
-                  showRSI
-                    ? "bg-violet-500/15 border-violet-500/50 text-violet-700 dark:text-violet-300 font-semibold"
-                    : "border-border text-muted-foreground hover:bg-muted"
-                }`}
-              >
-                RSI (14)
-              </TooltipTrigger>
-              <TooltipContent className="max-w-xs text-sm">
-                <p className="font-semibold text-foreground">Relative Strength Index (14)</p>
-                <p className="text-muted-foreground mt-1">Measures momentum from 0 to 100. Over 70 suggests overbought; below 30 suggests oversold.</p>
-              </TooltipContent>
-            </Tooltip>
+              {/* RSI (14) */}
+              <Tooltip>
+                <TooltipTrigger
+                  onClick={() => setShowRSI((v) => !v)}
+                  className={`inline-flex min-h-[44px] items-center gap-2 px-3.5 py-2 rounded-xl text-sm font-medium border transition-colors cursor-pointer ${
+                    showRSI
+                      ? "bg-violet-500/15 border-violet-500/50 text-violet-700 dark:text-violet-300 font-semibold"
+                      : "border-border text-muted-foreground hover:bg-muted"
+                  }`}
+                >
+                  RSI (14)
+                </TooltipTrigger>
+                <TooltipContent className="max-w-xs text-sm">
+                  <p className="font-semibold text-foreground">Relative Strength Index (14)</p>
+                  <p className="text-muted-foreground mt-1">Measures momentum from 0 to 100. Over 70 suggests overbought; below 30 suggests oversold.</p>
+                </TooltipContent>
+              </Tooltip>
 
-            {/* MACD */}
-            <Tooltip>
-              <TooltipTrigger
-                onClick={() => setShowMACD((v) => !v)}
-                className={`inline-flex min-h-[44px] items-center gap-2 px-3.5 py-2 rounded-xl text-sm font-medium border transition-colors cursor-pointer ${
-                  showMACD
-                    ? "bg-sky-500/15 border-sky-500/50 text-sky-700 dark:text-sky-300 font-semibold"
-                    : "border-border text-muted-foreground hover:bg-muted"
-                }`}
-              >
-                MACD (12, 26, 9)
-              </TooltipTrigger>
-              <TooltipContent className="max-w-xs text-sm">
-                <p className="font-semibold text-foreground">Moving Average Convergence Divergence</p>
-                <p className="text-muted-foreground mt-1">Shows relationship between two EMAs. MACD crossing above signal line hints at bullish momentum.</p>
-              </TooltipContent>
-            </Tooltip>
-          </div>
+              {/* MACD */}
+              <Tooltip>
+                <TooltipTrigger
+                  onClick={() => setShowMACD((v) => !v)}
+                  className={`inline-flex min-h-[44px] items-center gap-2 px-3.5 py-2 rounded-xl text-sm font-medium border transition-colors cursor-pointer ${
+                    showMACD
+                      ? "bg-sky-500/15 border-sky-500/50 text-sky-700 dark:text-sky-300 font-semibold"
+                      : "border-border text-muted-foreground hover:bg-muted"
+                  }`}
+                >
+                  MACD (12, 26, 9)
+                </TooltipTrigger>
+                <TooltipContent className="max-w-xs text-sm">
+                  <p className="font-semibold text-foreground">Moving Average Convergence Divergence</p>
+                  <p className="text-muted-foreground mt-1">Shows relationship between two EMAs. MACD crossing above signal line hints at bullish momentum.</p>
+                </TooltipContent>
+              </Tooltip>
+            </div>
+          )}
         </div>
       )}
 
       {/* Floating Hover Metric Bar */}
       {inspected && (
         <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-sm font-sans text-muted-foreground bg-muted/20 px-3.5 py-2 rounded-xl border border-border/40 tabular-nums">
-          <div>
-            <span className="text-xs uppercase text-muted-foreground/80">O: </span>
-            <span className="font-semibold text-foreground">${inspected.open.toFixed(2)}</span>
-          </div>
-          <div>
-            <span className="text-xs uppercase text-muted-foreground/80">H: </span>
-            <span className="font-semibold text-foreground">${inspected.high.toFixed(2)}</span>
-          </div>
-          <div>
-            <span className="text-xs uppercase text-muted-foreground/80">L: </span>
-            <span className="font-semibold text-foreground">${inspected.low.toFixed(2)}</span>
-          </div>
-          <div>
-            <span className="text-xs uppercase text-muted-foreground/80">C: </span>
-            <span className="font-semibold text-foreground">${inspected.close.toFixed(2)}</span>
-          </div>
-          {inspected.volume && (
-            <div className="hidden sm:block">
-              <span className="text-xs uppercase text-muted-foreground/80">Vol: </span>
-              <span className="text-foreground">{inspected.volume.toLocaleString()}</span>
+          {!isNG ? (
+            <>
+              <div>
+                <span className="text-xs uppercase text-muted-foreground/80">O: </span>
+                <span className="font-semibold text-foreground">{currencySym}{inspected.open.toFixed(2)}</span>
+              </div>
+              <div>
+                <span className="text-xs uppercase text-muted-foreground/80">H: </span>
+                <span className="font-semibold text-foreground">{currencySym}{inspected.high.toFixed(2)}</span>
+              </div>
+              <div>
+                <span className="text-xs uppercase text-muted-foreground/80">L: </span>
+                <span className="font-semibold text-foreground">{currencySym}{inspected.low.toFixed(2)}</span>
+              </div>
+              <div>
+                <span className="text-xs uppercase text-muted-foreground/80">C: </span>
+                <span className="font-semibold text-foreground">{currencySym}{inspected.close.toFixed(2)}</span>
+              </div>
+              {inspected.volume && (
+                <div className="hidden sm:block">
+                  <span className="text-xs uppercase text-muted-foreground/80">Vol: </span>
+                  <span className="text-foreground">{inspected.volume.toLocaleString()}</span>
+                </div>
+              )}
+            </>
+          ) : (
+            <div>
+              <span className="text-xs uppercase text-muted-foreground/80">Close: </span>
+              <span className="font-semibold text-foreground">
+                {currencySym}
+                {inspected.close.toLocaleString(undefined, {
+                  minimumFractionDigits: 0,
+                  maximumFractionDigits: 2,
+                })}
+              </span>
             </div>
           )}
         </div>
@@ -768,17 +855,38 @@ export function PriceChart({
       <div className="relative w-full overflow-hidden rounded-xl">
         {isLoading && (
           <div className="absolute inset-0 z-10 flex items-center justify-center bg-background/50 backdrop-blur-2xs">
-            <div className="flex items-center gap-2 rounded-lg border border-border bg-card px-3 py-1.5 text-xs text-muted-foreground shadow-sm">
-              <RefreshCw className="size-3.5 animate-spin text-emerald-500" />
-              <span>Updating timeframe...</span>
+            <div className="flex items-center gap-2 rounded-lg border border-border bg-card px-4 py-2 text-xs sm:text-sm text-foreground shadow-sm">
+              <RefreshCw className="size-4 animate-spin text-emerald-500" />
+              <span>
+                {isNG
+                  ? "Loading Nigerian price history, this can take a minute"
+                  : "Updating timeframe..."}
+              </span>
             </div>
+          </div>
+        )}
+        {candles.length === 0 && !isLoading && (
+          <div className="flex items-center justify-center h-48 text-muted-foreground text-sm">
+            <span>No price history available.</span>
           </div>
         )}
         <div ref={mainChartContainerRef} className="w-full" />
       </div>
 
-      {/* Separate Pane: RSI (14) */}
-      {showRSI && (
+      {/* Note & Last Updated under the chart for NGX */}
+      {isNG && (
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pt-2 border-t border-border/40 text-xs text-muted-foreground">
+          <span>Prices come from the free data plan. Days without a price change may be missing.</span>
+          {lastUpdatedDate && (
+            <span className="shrink-0 font-medium text-foreground/80">
+              History last updated: {lastUpdatedDate}
+            </span>
+          )}
+        </div>
+      )}
+
+      {/* Separate Pane: RSI (14, US only) */}
+      {!isNG && showRSI && (
         <div className="border-t border-border/60 pt-3 space-y-1.5">
           <div className="flex items-center justify-between text-sm font-mono">
             <div className="flex items-center gap-2">
@@ -793,8 +901,8 @@ export function PriceChart({
         </div>
       )}
 
-      {/* Separate Pane: MACD (12, 26, 9) */}
-      {showMACD && (
+      {/* Separate Pane: MACD (12, 26, 9, US only) */}
+      {!isNG && showMACD && (
         <div className="border-t border-border/60 pt-3 space-y-1.5">
           <div className="flex flex-wrap items-center justify-between gap-1 text-sm font-mono">
             <div className="flex items-center gap-2">

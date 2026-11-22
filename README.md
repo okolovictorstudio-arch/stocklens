@@ -1,36 +1,59 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# StockLens
 
-## Getting Started
+An intelligent, beginner-friendly stock research web application designed to help everyday investors make sense of equity markets with verified facts, plain-language metric breakdowns, and interactive charts.
 
-First, run the development server:
+StockLens supports both **US Equities** (NYSE, NASDAQ) and the **Nigerian Exchange (NGX)**.
+
+---
+
+## Key Features
+
+- **Dual-Market Support**: Seamlessly toggle between US Equities and the Nigerian Exchange (NGX).
+- **Interactive Price Charts**:
+  - **US Stocks**: Candlestick and Line charts with timeframes (`1D`, `1W`, `1M`, `6M`, `1Y`, `5Y`), volume histogram, overlays (`SMA 20`, `SMA 50`, `SMA 200`, `EMA 20`), and oscillators (`RSI 14`, `MACD`).
+  - **Nigerian Stocks (NGX)**: Clean Line (area) chart of closing prices with Nigerian Naira (`₦`) axes and labels, ranges (`1M`, `6M`, `1Y`, `2Y`), and overlays (`SMA 20`, `SMA 50`, `SMA 200`).
+- **At-A-Glance Metric Summaries**:
+  - Company Size categorization (Small, Medium, Large, Giant) calibrated for USD and NGN.
+  - Yearly price corridors (Near low, In the middle, Near high).
+  - Price stability / Ups & downs (`Calm`, `Moderate`, `Bumpy`) computed from real historical closing price drops over the past year.
+  - Cash dividend indicators.
+- **Strict Free-Tier Rate Limiting & Long-Term Retention**:
+  - NGN Market single-call market-wide cache (`ngx:companies`) protecting the 3,000 monthly quota.
+  - iTick 4-requests-per-minute queue ensuring free plan compliance (limit: 5 req/min).
+  - 400-day cache retention in Supabase `api_cache` ensuring historical data survives beyond key expiration.
+  - Background refresh after 7 days that always falls back to the last known good copy on failure.
+- **AI Stock Overviews**:
+  - Plain-language AI breakdowns powered by Google Gemini for US stocks.
+  - Clear neutral status for Nigerian stocks while Step C is finalized.
+
+---
+
+## Environment Variables
+
+Copy `.env.example` to `.env.local` and configure your API keys:
 
 ```bash
-npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
+cp .env.example .env.local
 ```
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+| Variable | Provider | Purpose |
+|---|---|---|
+| `SUPABASE_URL` | Supabase | Database & persistent caching |
+| `SUPABASE_SERVICE_ROLE_KEY` | Supabase | Server-side database access |
+| `FINNHUB_API_KEY` | Finnhub | US quotes, profiles, and symbol search |
+| `TWELVE_DATA_API_KEY` | Twelve Data | US historical candlestick bars |
+| `GEMINI_API_KEY` | Google Gemini | AI stock explanations & insights |
+| `NGN_MARKET_API_KEY` | NGN Market | Nigerian equities real-time quotes |
+| `ITICK_API_KEY` | iTick | Nigerian historical daily price bars |
+| `ITICK_BASE_URL` | iTick | API base URL (`https://api-free.itick.org`) |
 
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
+---
 
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
+## Development & Testing
 
-## Learn More
+Run lint and build checks:
 
-To learn more about Next.js, take a look at the following resources:
-
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
-
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
-
-## Deploy on Vercel
-
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
-
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+```bash
+npm run lint
+npm run build
+```

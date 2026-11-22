@@ -2,11 +2,13 @@ import { NextRequest, NextResponse } from "next/server";
 import { getSupabaseAdmin, extractDeviceId, isValidUUID } from "@/lib/supabase";
 import { cleanCompanyName } from "@/lib/utils";
 import type { ChatMessage } from "@/types/chat";
+import type { Market } from "@/types/stock";
 
 export const maxDuration = 30;
 
 interface MigrationChatPayload {
   symbol: string;
+  market?: Market;
   companyName?: string;
   messages?: ChatMessage[];
   createdAt?: number;
@@ -51,83 +53,48 @@ export async function POST(request: NextRequest) {
       const symbol = (chatItem.symbol || "").trim().toUpperCase();
       if (!symbol) continue;
 
+      const market: Market = chatItem.market === "NG" ? "NG" : "US";
       const companyName = cleanCompanyName(chatItem.companyName || symbol);
       const messages = (chatItem.messages || []) as ChatMessage[];
       const nowIso = new Date(chatItem.createdAt || Date.now()).toISOString();
 
       try {
-        // 1. Check if chat already exists for this device and ticker
         let chatId: string;
-        const { data: existingChat, error: lookupErr } = await supabase
+        const { data: existingChat } = await supabase
           .from("chats")
           .select("id")
           .eq("device_id", deviceId)
           .eq("ticker", symbol)
+          .eq("market", market)
           .maybeSingle();
-
-        if (lookupErr) {
-          console.error("[POST /api/chats/migrate] Supabase lookup error:", {
-            code: lookupErr.code,
-            message: lookupErr.message,
-            symbol,
-            deviceId,
-          });
-        }
 
         if (existingChat?.id) {
           chatId = existingChat.id;
-          const { error: updErr } = await supabase
+          await supabase
             .from("chats")
             .update({
               title: companyName,
               updated_at: nowIso,
             })
             .eq("id", chatId);
-
-          if (updErr) {
-            console.error("[POST /api/chats/migrate] Supabase update chat error:", {
-              code: updErr.code,
-              message: updErr.message,
-              symbol,
-              chatId,
-            });
-            continue;
-          }
         } else {
           chatId = crypto.randomUUID();
-          const { error: insErr } = await supabase.from("chats").insert({
+          await supabase.from("chats").insert({
             id: chatId,
             device_id: deviceId,
             ticker: symbol,
+            market,
             title: companyName,
             updated_at: nowIso,
           });
-
-          if (insErr) {
-            console.error("[POST /api/chats/migrate] Supabase insert chat error:", {
-              code: insErr.code,
-              message: insErr.message,
-              symbol,
-              chatId,
-            });
-            continue;
-          }
         }
 
-        // 2. Persist messages if provided
+        // Persist messages if provided
         if (messages.length > 0) {
-          const { error: delErr } = await supabase
+          await supabase
             .from("chat_messages")
             .delete()
             .eq("chat_id", chatId);
-
-          if (delErr) {
-            console.error("[POST /api/chats/migrate] Supabase delete old messages error:", {
-              code: delErr.code,
-              message: delErr.message,
-              chatId,
-            });
-          }
 
           const rows = messages.slice(0, 50).map((m) => ({
             chat_id: chatId,
@@ -136,33 +103,21 @@ export async function POST(request: NextRequest) {
             payload: {
               content: typeof m.content === "string" ? m.content : "",
               symbol: m.symbol || symbol,
+              market: m.market || market,
               companyName: m.companyName || companyName,
               compareSymbol: m.compareSymbol,
+              compareMarket: m.compareMarket,
               timestamp: typeof m.timestamp === "number" ? m.timestamp : Date.now(),
             },
           }));
 
-          const { error: msgErr } = await supabase.from("chat_messages").insert(rows);
-          if (msgErr) {
-            console.error("[POST /api/chats/migrate] Supabase insert messages error:", {
-              code: msgErr.code,
-              message: msgErr.message,
-              symbol,
-              chatId,
-            });
-          }
+          await supabase.from("chat_messages").insert(rows);
         }
 
         successfullyMigratedTickers.push(symbol);
       } catch (err) {
         console.error(`[POST /api/chats/migrate] Error migrating chat for ${symbol}:`, err);
       }
-    }
-
-    if (process.env.NODE_ENV === "development") {
-      console.log(
-        `[POST /api/chats/migrate] Migrated ${successfullyMigratedTickers.length} chats for device ${deviceId}.`
-      );
     }
 
     return NextResponse.json({

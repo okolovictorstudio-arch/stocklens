@@ -22,9 +22,11 @@ import { Button } from "@/components/ui/button";
 import { AIAnalysisSkeleton } from "@/components/stock/AIAnalysisSkeleton";
 import type { StockAnalysisResponse } from "@/types/analysis";
 import type { GeminiErrorType } from "@/lib/gemini";
+import type { Market } from "@/types/stock";
 
 interface AIAnalysisCardProps {
   symbol: string;
+  market?: Market;
 }
 
 interface ApiErrorResponse {
@@ -45,7 +47,28 @@ function getOrCreateDeviceId(): string {
   return id;
 }
 
-export function AIAnalysisCard({ symbol }: AIAnalysisCardProps) {
+function NgxAIOverviewStopgap() {
+  return (
+    <div className="rounded-2xl border border-border bg-card p-5 sm:p-6 shadow-2xs space-y-3">
+      <div className="flex items-center gap-2 text-sm font-semibold uppercase tracking-wider text-muted-foreground">
+        <Sparkles className="size-4 text-emerald-500" />
+        <span>AI Overview</span>
+      </div>
+      <p className="text-sm text-muted-foreground leading-relaxed">
+        The AI overview for Nigerian stocks is being added.
+      </p>
+    </div>
+  );
+}
+
+export function AIAnalysisCard({ symbol, market = "US" }: AIAnalysisCardProps) {
+  if (market === "NG") {
+    return <NgxAIOverviewStopgap />;
+  }
+  return <UsAIAnalysisCard symbol={symbol} />;
+}
+
+function UsAIAnalysisCard({ symbol }: { symbol: string }) {
   const [data, setData] = React.useState<StockAnalysisResponse | null>(null);
   const [isLoading, setIsLoading] = React.useState(true);
   const [errorMsg, setErrorMsg] = React.useState<string | null>(null);

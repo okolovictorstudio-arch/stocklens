@@ -19,12 +19,13 @@ import { cleanCompanyName } from "@/lib/utils";
 import { getOrCreateDeviceId } from "@/lib/device-id";
 import type { RecentChat } from "@/types/chat";
 import type { WatchlistItem } from "@/app/api/watchlist/route";
+import type { Market } from "@/types/stock";
 
 interface AppSidebarProps {
   isOpenOnMobile: boolean;
   onCloseMobile: () => void;
   onNewChat: () => void;
-  onSelectStock: (symbol: string, companyName: string, chatId?: string) => void;
+  onSelectStock: (symbol: string, companyName: string, chatId?: string, market?: Market) => void;
   onOpenDashboard?: () => void;
   isDashboardActive?: boolean;
   activeSymbol?: string;
@@ -142,19 +143,25 @@ export function AppSidebar({
   // Merge both sources — never replace localStorage chats with an empty remote list
   const activeRecentChats = mergedChats.length > 0 ? mergedChats : localRecentChats;
 
-  const handleDeleteChat = (e: React.MouseEvent, sym: string, id?: string) => {
+  const handleDeleteChat = (e: React.MouseEvent, sym: string, id?: string, market?: Market) => {
     e.stopPropagation();
-    removeRecentChat(sym, id);
-    setMergedChats((prev) => prev.filter((c) => c.symbol !== sym));
+    removeRecentChat(sym, id, market);
+    setMergedChats((prev) =>
+      prev.filter((c) => !(c.symbol === sym && (!market || c.market === market)))
+    );
     window.dispatchEvent(new Event("stocklens_recent_chats_updated"));
   };
 
-  const handleRemoveWatchlist = async (e: React.MouseEvent, ticker: string) => {
+  const handleRemoveWatchlist = async (e: React.MouseEvent, ticker: string, market?: Market) => {
     e.stopPropagation();
-    setWatchlistItems((prev) => prev.filter((i) => i.ticker !== ticker));
+    setWatchlistItems((prev) =>
+      prev.filter((i) => !(i.ticker === ticker && (!market || i.market === market)))
+    );
     try {
       const deviceId = getOrCreateDeviceId();
-      await fetch(`/api/watchlist?ticker=${encodeURIComponent(ticker)}`, {
+      let deleteUrl = `/api/watchlist?ticker=${encodeURIComponent(ticker)}`;
+      if (market) deleteUrl += `&market=${encodeURIComponent(market)}`;
+      await fetch(deleteUrl, {
         method: "DELETE",
         headers: { "x-device-id": deviceId },
       });
@@ -328,8 +335,10 @@ export function AppSidebar({
                 <ul className="space-y-1">
                   {watchlistItems.map((item) => {
                     const isPositive = item.change >= 0;
+                    const isNG = item.market === "NG";
+                    const currencySym = isNG ? "₦" : "$";
                     return (
-                      <li key={item.ticker}>
+                      <li key={`${item.market || "US"}-${item.ticker}`}>
                         <div
                           className="group flex min-h-[44px] w-full items-center justify-between gap-2 rounded-xl px-3 py-2 text-left transition-colors cursor-pointer hover:bg-sidebar-accent/50 text-sidebar-foreground/85"
                           title={`${item.companyName} (${item.ticker})`}
@@ -337,7 +346,7 @@ export function AppSidebar({
                           <button
                             type="button"
                             onClick={() => {
-                              onSelectStock(item.ticker, item.companyName);
+                              onSelectStock(item.ticker, item.companyName, undefined, item.market);
                               if (isOpenOnMobile) handleClose();
                             }}
                             className="flex flex-1 items-center justify-between overflow-hidden text-left min-h-[44px] gap-2"
@@ -346,14 +355,25 @@ export function AppSidebar({
                               <div className="text-sm font-semibold text-foreground truncate">
                                 {item.companyName}
                               </div>
-                              <span className="text-xs font-mono text-muted-foreground">
-                                {item.ticker}
-                              </span>
+                              <div className="text-xs text-muted-foreground flex items-center gap-1 font-mono">
+                                <span className={`text-[10px] px-1 py-0.2 rounded font-bold ${
+                                  isNG
+                                    ? "bg-emerald-500/15 text-emerald-700 dark:text-emerald-400"
+                                    : "bg-sky-500/15 text-sky-700 dark:text-sky-400"
+                                }`}>
+                                  {isNG ? "NGX" : "US"}
+                                </span>
+                                <span>{item.ticker}</span>
+                              </div>
                             </div>
 
                             <div className="text-right shrink-0 font-sans tabular-nums text-xs">
                               <div className="font-bold text-foreground">
-                                ${item.currentPrice.toFixed(2)}
+                                {currencySym}
+                                {item.currentPrice.toLocaleString(undefined, {
+                                  minimumFractionDigits: isNG ? 0 : 2,
+                                  maximumFractionDigits: 2,
+                                })}
                               </div>
                               <div
                                 className={`font-semibold ${
@@ -370,7 +390,7 @@ export function AppSidebar({
 
                           <button
                             type="button"
-                            onClick={(e) => handleRemoveWatchlist(e, item.ticker)}
+                            onClick={(e) => handleRemoveWatchlist(e, item.ticker, item.market)}
                             aria-label={`Remove ${item.ticker} from watchlist`}
                             className="min-h-[44px] min-w-[44px] flex items-center justify-center rounded-lg opacity-80 sm:opacity-0 group-hover:opacity-100 hover:text-destructive hover:bg-destructive/10 transition-all cursor-pointer shrink-0 -mr-2"
                           >
@@ -411,8 +431,9 @@ export function AppSidebar({
               <ul className="space-y-1">
                 {activeRecentChats.map((chat) => {
                   const isActive = activeSymbol === chat.symbol && !isDashboardActive;
+                  const isNG = chat.market === "NG";
                   return (
-                    <li key={chat.symbol}>
+                    <li key={`${chat.market || "US"}-${chat.symbol}`}>
                       <div
                         className={`group flex min-h-[44px] w-full items-center justify-between gap-2 rounded-xl px-3 py-2 text-left transition-colors cursor-pointer ${
                           isActive
@@ -424,16 +445,25 @@ export function AppSidebar({
                         <button
                           type="button"
                           onClick={() => {
-                            onSelectStock(chat.symbol, chat.companyName, chat.id);
+                            onSelectStock(chat.symbol, chat.companyName, chat.id, chat.market);
                             if (isOpenOnMobile) handleClose();
                           }}
                           className="flex flex-1 items-center gap-3 overflow-hidden text-left min-h-[44px]"
                         >
                           <MessageSquare className="size-4.5 shrink-0 opacity-70" />
                           {!isCollapsed && (
-                            <span className="truncate text-sm font-medium">
-                              {cleanCompanyName(chat.companyName || chat.symbol)}
-                            </span>
+                            <div className="overflow-hidden truncate flex items-center gap-1.5">
+                              <span className="truncate text-sm font-medium">
+                                {cleanCompanyName(chat.companyName || chat.symbol)}
+                              </span>
+                              <span className={`text-[10px] px-1 py-0.2 rounded font-mono font-bold shrink-0 ${
+                                isNG
+                                  ? "bg-emerald-500/15 text-emerald-700 dark:text-emerald-400"
+                                  : "bg-sky-500/15 text-sky-700 dark:text-sky-400"
+                              }`}>
+                                {isNG ? "NGX" : "US"}
+                              </span>
+                            </div>
                           )}
                         </button>
 
@@ -444,7 +474,7 @@ export function AppSidebar({
                             </span>
                             <button
                               type="button"
-                              onClick={(e) => handleDeleteChat(e, chat.symbol, chat.id)}
+                              onClick={(e) => handleDeleteChat(e, chat.symbol, chat.id, chat.market)}
                               aria-label={`Remove ${chat.symbol} from recent chats`}
                               className="min-h-[44px] min-w-[44px] flex items-center justify-center rounded-lg opacity-80 sm:opacity-0 group-hover:opacity-100 hover:text-destructive hover:bg-destructive/10 transition-all cursor-pointer"
                             >

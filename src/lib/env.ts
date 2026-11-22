@@ -7,7 +7,13 @@
  *    preventing build-time failures on Vercel or local CI before keys are set.
  */
 
-export type FeatureKey = "finnhub" | "twelvedata" | "gemini" | "supabase";
+export type FeatureKey =
+  | "finnhub"
+  | "twelvedata"
+  | "gemini"
+  | "supabase"
+  | "ngnmarket"
+  | "itick";
 
 export interface FeatureStatus {
   key: FeatureKey;
@@ -51,6 +57,18 @@ export const FEATURE_CONFIGS: Record<
     vars: ["SUPABASE_URL", "SUPABASE_SERVICE_ROLE_KEY"],
     setupUrl: "https://supabase.com/dashboard",
     description: "Stores user watchlists and caches API responses to respect free tier limits.",
+  },
+  ngnmarket: {
+    name: "NGN Market (Nigerian Equities)",
+    vars: ["NGN_MARKET_API_KEY"],
+    setupUrl: "https://ngnmarket.com/",
+    description: "Powers real-time quotes, all 151 listed companies, and metrics for the Nigerian Exchange (NGX).",
+  },
+  itick: {
+    name: "iTick (Nigerian Historical Candles)",
+    vars: ["ITICK_API_KEY"],
+    setupUrl: "https://itick.org/",
+    description: "Powers daily price history and charts for Nigerian stocks (NGX).",
   },
 };
 
@@ -98,4 +116,24 @@ export function requireServerEnv(varName: string, feature: FeatureKey): string {
     );
   }
   return value.trim();
+}
+
+export function getNgnMarketApiKey(): string | null {
+  const val = process.env.NGN_MARKET_API_KEY;
+  if (!val || val.trim() === "" || val.startsWith("your-")) return null;
+  return val.trim();
+}
+
+export function getItickApiKey(): string | null {
+  const val = process.env.ITICK_API_KEY;
+  if (!val || val.trim() === "" || val.startsWith("your-")) return null;
+  return val.trim();
+}
+
+export function getItickBaseUrl(): string {
+  const val = process.env.ITICK_BASE_URL;
+  if (val && val.trim() !== "") {
+    return val.trim().replace(/\/+$/, "");
+  }
+  return "https://api-free.itick.org";
 }

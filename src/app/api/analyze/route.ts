@@ -11,6 +11,7 @@ import { withCache, CACHE_TTL } from "@/lib/cache";
 import { checkRateLimit, checkGeminiRateLimit } from "@/lib/rate-limit";
 import { cleanCompanyName } from "@/lib/utils";
 import { computePlainPriceTrend, buildQuickSummary } from "@/lib/analytics";
+import { isNgxSymbol } from "@/lib/ngx";
 import type { GroundTruthData, StockAnalysisResponse, StockAnalysisOutput } from "@/types/analysis";
 
 export const maxDuration = 30;
@@ -39,6 +40,19 @@ export async function POST(request: NextRequest) {
       return NextResponse.json(
         { error: "Missing ticker symbol", errorType: "VALIDATION_ERROR" },
         { status: 400 }
+      );
+    }
+
+    // Stopgap for NGX stocks: do not call /api/analyze, Finnhub, Twelve Data, or Gemini for NG stocks
+    if (body.market === "NG" || (await isNgxSymbol(symbol))) {
+      return NextResponse.json(
+        {
+          symbol,
+          market: "NG",
+          error: "The AI overview for Nigerian stocks is being added.",
+          isQuickSummary: true,
+        },
+        { status: 200 }
       );
     }
 

@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { Search, Loader2, AlertCircle, X } from "lucide-react";
 import { Input } from "@/components/ui/input";
 import type { SearchResultItem } from "@/types/stock";
+import { cleanCompanyName } from "@/lib/utils";
 
 interface StockSearchProps {
   isSearchEnabled?: boolean;
@@ -134,8 +135,8 @@ export function StockSearch({
           autoFocus={autoFocus}
           placeholder={
             isSearchEnabled
-              ? "Search US ticker or company (e.g. AAPL, NVDA)..."
-              : "Search disabled (add FINNHUB_API_KEY)"
+              ? "Search US or Nigerian stock (e.g. AAPL, DANGCEM)..."
+              : "Search disabled"
           }
           disabled={!isSearchEnabled}
           className="w-full pl-9 pr-16 h-9 bg-muted/40 border-border/80 focus-visible:bg-background transition-colors text-sm rounded-lg"
@@ -170,8 +171,9 @@ export function StockSearch({
             <ul className="max-h-80 overflow-y-auto space-y-0.5">
               {results.map((item, idx) => {
                 const isSelected = idx === selectedIndex;
+                const isNG = item.market === "NG";
                 return (
-                  <li key={item.symbol}>
+                  <li key={`${item.market || "US"}-${item.symbol}`}>
                     <button
                       type="button"
                       onClick={() => handleSelect(item.symbol)}
@@ -181,23 +183,24 @@ export function StockSearch({
                       }`}
                     >
                       <div className="flex items-center gap-2.5 overflow-hidden">
-                        <div className="flex size-7 items-center justify-center rounded-md bg-muted font-mono font-semibold text-[11px] shrink-0 text-foreground">
-                          {item.symbol.slice(0, 4)}
-                        </div>
                         <div className="overflow-hidden">
-                          <div className="font-semibold text-foreground flex items-center gap-1.5">
-                            <span>{item.symbol}</span>
-                            <span className="text-[10px] font-normal text-muted-foreground uppercase border border-border/80 px-1 rounded">
-                              US
-                            </span>
+                          <div className="font-semibold text-foreground truncate">
+                            {cleanCompanyName(item.description || item.symbol)}
                           </div>
-                          <div className="text-[11px] text-muted-foreground truncate">
-                            {item.description}
+                          <div className="text-[11px] text-muted-foreground flex items-center gap-1.5 font-mono">
+                            <span className={`text-[10px] font-bold px-1 py-0.2 rounded ${
+                              isNG
+                                ? "bg-emerald-500/15 text-emerald-700 dark:text-emerald-400 border border-emerald-500/30"
+                                : "bg-sky-500/15 text-sky-700 dark:text-sky-400 border border-sky-500/30"
+                            }`}>
+                              {isNG ? "NGX" : "US"}
+                            </span>
+                            <span>{item.symbol}</span>
                           </div>
                         </div>
                       </div>
-                      <span className="text-[10px] text-muted-foreground shrink-0 capitalize">
-                        {item.type || "Stock"}
+                      <span className="text-[10px] font-mono text-muted-foreground shrink-0 uppercase border border-border px-1.5 py-0.5 rounded">
+                        {item.symbol}
                       </span>
                     </button>
                   </li>
@@ -209,9 +212,11 @@ export function StockSearch({
               <div className="mx-auto flex size-8 items-center justify-center rounded-full bg-muted/60 text-muted-foreground mb-2">
                 <AlertCircle className="size-4" />
               </div>
-              <p className="text-xs font-medium text-foreground">No US symbols found for &quot;{query}&quot;</p>
+              <p className="text-xs font-medium text-foreground">
+                No stocks found for &quot;{query}&quot;
+              </p>
               <p className="text-[11px] text-muted-foreground mt-0.5">
-                Finnhub free tier supports major US equities. Check the ticker spelling or try AAPL, NVDA, TSLA.
+                Try searching by company name or ticker (e.g. AAPL, DANGCEM).
               </p>
             </div>
           ) : null}

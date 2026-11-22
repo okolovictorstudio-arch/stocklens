@@ -2,7 +2,7 @@
  * Pure, typed financial and stock analytics helpers.
  * Built for everyday investors and beginners with plain-language interpretations.
  */
-import type { CandleDataPoint } from "@/types/stock";
+import type { CandleDataPoint, Market } from "@/types/stock";
 
 export interface CompanySizeInfo {
   label: "Giant" | "Large" | "Medium" | "Small";
@@ -21,7 +21,7 @@ export interface PricePositionInfo {
 }
 
 export interface VolatilityInfo {
-  label: "Calm" | "Moderate" | "Bumpy";
+  label: "Calm" | "Moderate" | "Bumpy" | "Not enough history yet";
   maxDrawdownPct: number | null;
   beta: number | null;
   explanation: string;
@@ -43,14 +43,25 @@ export interface AtAGlanceOverview {
 
 /**
  * Calculates company size category and plain-language explanation based on Market Capitalization.
- * Thresholds:
+ * Supports both US Equities (in Millions USD) and Nigerian Equities (NGX in NGN).
+ *
+ * US Thresholds:
  * - < $2B: Small cap
  * - $2B to $10B: Medium cap
  * - $10B to $200B: Large cap
  * - > $200B: Giant cap (Mega cap)
+ *
+ * NGX Thresholds (in Nigerian Naira):
+ * - Giant: above ₦5 trillion (> 5,000,000,000,000)
+ * - Large: ₦1 trillion to ₦5 trillion (1,000,000,000,000 to 5,000,000,000,000)
+ * - Medium: ₦100 billion to ₦1 trillion (100,000,000,000 to 1,000,000,000,000)
+ * - Small: below ₦100 billion (< 100,000,000,000)
  */
-export function getCompanySize(marketCapMillions: number | null): CompanySizeInfo {
-  if (marketCapMillions === null || marketCapMillions <= 0) {
+export function getCompanySize(
+  marketCap: number | null,
+  market: Market = "US"
+): CompanySizeInfo {
+  if (marketCap === null || marketCap <= 0) {
     return {
       label: "Medium",
       rawCapMillions: null,
@@ -59,40 +70,85 @@ export function getCompanySize(marketCapMillions: number | null): CompanySizeInf
     };
   }
 
-  let formatted = "";
-  if (marketCapMillions >= 1000000) {
-    formatted = `$${(marketCapMillions / 1000000).toFixed(2)} trillion`;
-  } else if (marketCapMillions >= 1000) {
-    formatted = `$${(marketCapMillions / 1000).toFixed(2)} billion`;
-  } else {
-    formatted = `$${marketCapMillions.toFixed(2)} million`;
+  if (market === "NG") {
+    // NGX Market Cap Bands:
+    // - Giant: above ₦5 trillion (> 5,000,000,000,000)
+    // - Large: ₦1 trillion to ₦5 trillion (1,000,000,000,000 to 5,000,000,000,000)
+    // - Medium: ₦100 billion to ₦1 trillion (100,000,000,000 to 1,000,000,000,000)
+    // - Small: below ₦100 billion (< 100,000,000,000)
+    let formatted = "";
+    if (marketCap >= 1_000_000_000_000) {
+      formatted = `₦${(marketCap / 1_000_000_000_000).toFixed(2)} trillion`;
+    } else if (marketCap >= 1_000_000_000) {
+      formatted = `₦${(marketCap / 1_000_000_000).toFixed(2)} billion`;
+    } else {
+      formatted = `₦${(marketCap / 1_000_000).toFixed(2)} million`;
+    }
+
+    if (marketCap >= 5_000_000_000_000) {
+      return {
+        label: "Giant",
+        rawCapMillions: marketCap,
+        formattedCap: formatted,
+        explanation: `Valued at ${formatted}. One of the largest corporate giants on the Nigerian Exchange (NGX).`,
+      };
+    }
+    if (marketCap >= 1_000_000_000_000) {
+      return {
+        label: "Large",
+        rawCapMillions: marketCap,
+        formattedCap: formatted,
+        explanation: `Valued at ${formatted}. A major tier-one Nigerian corporation with significant market presence.`,
+      };
+    }
+    if (marketCap >= 100_000_000_000) {
+      return {
+        label: "Medium",
+        rawCapMillions: marketCap,
+        formattedCap: formatted,
+        explanation: `Valued at ${formatted}. An established mid-sized Nigerian enterprise.`,
+      };
+    }
+    return {
+      label: "Small",
+      rawCapMillions: marketCap,
+      formattedCap: formatted,
+      explanation: `Valued at ${formatted}. A smaller company on the exchange.`,
+    };
   }
 
-  if (marketCapMillions >= 200000) {
-    // >= $200B
+  // US Equities (in Millions USD)
+  let formatted = "";
+  if (marketCap >= 1000000) {
+    formatted = `$${(marketCap / 1000000).toFixed(2)} trillion`;
+  } else if (marketCap >= 1000) {
+    formatted = `$${(marketCap / 1000).toFixed(2)} billion`;
+  } else {
+    formatted = `$${marketCap.toFixed(2)} million`;
+  }
+
+  if (marketCap >= 200000) {
     return {
       label: "Giant",
-      rawCapMillions: marketCapMillions,
+      rawCapMillions: marketCap,
       formattedCap: formatted,
       explanation: `Valued at ${formatted}. One of the most massive, well-established corporations in the world.`,
     };
   }
 
-  if (marketCapMillions >= 10000) {
-    // $10B to $200B
+  if (marketCap >= 10000) {
     return {
       label: "Large",
-      rawCapMillions: marketCapMillions,
+      rawCapMillions: marketCap,
       formattedCap: formatted,
       explanation: `Valued at ${formatted}. A major industry leader with significant scale and resources.`,
     };
   }
 
-  if (marketCapMillions >= 2000) {
-    // $2B to $10B
+  if (marketCap >= 2000) {
     return {
       label: "Medium",
-      rawCapMillions: marketCapMillions,
+      rawCapMillions: marketCap,
       formattedCap: formatted,
       explanation: `Valued at ${formatted}. An established mid-sized business with potential for continued expansion.`,
     };
@@ -100,7 +156,7 @@ export function getCompanySize(marketCapMillions: number | null): CompanySizeInf
 
   return {
     label: "Small",
-    rawCapMillions: marketCapMillions,
+    rawCapMillions: marketCap,
     formattedCap: formatted,
     explanation: `Valued at ${formatted}. A smaller company, which often means higher growth opportunities but larger price swings.`,
   };
@@ -112,8 +168,16 @@ export function getCompanySize(marketCapMillions: number | null): CompanySizeInf
 export function getPricePosition(
   currentPrice: number,
   low52: number | null,
-  high52: number | null
+  high52: number | null,
+  market: Market = "US"
 ): PricePositionInfo {
+  const sym = market === "NG" ? "₦" : "$";
+  const fmt = (n: number) =>
+    `${sym}${n.toLocaleString(undefined, {
+      minimumFractionDigits: market === "NG" ? 0 : 2,
+      maximumFractionDigits: 2,
+    })}`;
+
   if (
     low52 === null ||
     high52 === null ||
@@ -142,7 +206,7 @@ export function getPricePosition(
       low52,
       high52,
       currentPrice,
-      explanation: `Trading at $${currentPrice.toFixed(2)}, which is in the bottom third of its 52-week range ($${low52.toFixed(2)} - $${high52.toFixed(2)}).`,
+      explanation: `Trading at ${fmt(currentPrice)}, which is in the bottom third of its 52-week range (${fmt(low52)} - ${fmt(high52)}).`,
     };
   }
 
@@ -153,7 +217,7 @@ export function getPricePosition(
       low52,
       high52,
       currentPrice,
-      explanation: `Trading at $${currentPrice.toFixed(2)}, which is in the top third of its 52-week range ($${low52.toFixed(2)} - $${high52.toFixed(2)}).`,
+      explanation: `Trading at ${fmt(currentPrice)}, which is in the top third of its 52-week range (${fmt(low52)} - ${fmt(high52)}).`,
     };
   }
 
@@ -163,7 +227,7 @@ export function getPricePosition(
     low52,
     high52,
     currentPrice,
-    explanation: `Trading at $${currentPrice.toFixed(2)}, right around the midpoint of its 52-week range ($${low52.toFixed(2)} - $${high52.toFixed(2)}).`,
+    explanation: `Trading at ${fmt(currentPrice)}, right around the midpoint of its 52-week range (${fmt(low52)} - ${fmt(high52)}).`,
   };
 }
 
@@ -175,8 +239,94 @@ export function getPricePosition(
  */
 export function getVolatility(
   candles: CandleDataPoint[],
-  beta: number | null
+  beta: number | null,
+  market: Market = "US"
 ): VolatilityInfo {
+  // NGX stocks: Ups & Downs computed from closes over the past year
+  if (market === "NG") {
+    if (!candles || candles.length < 2) {
+      return {
+        label: "Not enough history yet",
+        maxDrawdownPct: null,
+        beta: null,
+        explanation: "Historical price data is loading or not yet available for this stock.",
+      };
+    }
+
+    // Filter to the past 1 year of closes
+    const latestBar = candles[candles.length - 1];
+    const latestTimeSec = typeof latestBar.time === "number"
+      ? latestBar.time
+      : Math.floor(new Date(latestBar.time).getTime() / 1000);
+    const oneYearAgoSec = latestTimeSec - 365 * 86_400;
+
+    // Step-series rule: use last known close on or before oneYearAgoSec
+    let priorBar: CandleDataPoint | null = null;
+    const yearBars: CandleDataPoint[] = [];
+
+    for (const c of candles) {
+      const t = typeof c.time === "number" ? c.time : Math.floor(new Date(c.time).getTime() / 1000);
+      if (t <= oneYearAgoSec) {
+        priorBar = c;
+      } else {
+        yearBars.push(c);
+      }
+    }
+
+    const calcBars = priorBar ? [priorBar, ...yearBars] : (yearBars.length > 0 ? yearBars : candles);
+
+    if (calcBars.length < 2) {
+      return {
+        label: "Not enough history yet",
+        maxDrawdownPct: null,
+        beta: null,
+        explanation: "Not enough price history over the past year to measure price swings.",
+      };
+    }
+
+    // Compute biggest drop over the past year from the closes
+    let peak = -Infinity;
+    let maxDrawdown = 0;
+
+    for (const c of calcBars) {
+      if (c.close > peak) {
+        peak = c.close;
+      }
+      if (peak > 0) {
+        const drawdown = (peak - c.close) / peak;
+        if (drawdown > maxDrawdown) {
+          maxDrawdown = drawdown;
+        }
+      }
+    }
+
+    const maxDrawdownPct = Math.round(maxDrawdown * 1000) / 10;
+
+    if (maxDrawdownPct < 15) {
+      return {
+        label: "Calm",
+        maxDrawdownPct,
+        beta: null,
+        explanation: `Price swings have been relatively gentle over the past year, with the biggest drop around ${maxDrawdownPct}% from its peak.`,
+      };
+    }
+    if (maxDrawdownPct <= 30) {
+      return {
+        label: "Moderate",
+        maxDrawdownPct,
+        beta: null,
+        explanation: `Experienced regular ups and downs over the past year, with a peak-to-trough dip of ${maxDrawdownPct}%.`,
+      };
+    }
+    return {
+      label: "Bumpy",
+      maxDrawdownPct,
+      beta: null,
+      explanation: `Noticed significant volatility over the past year, having experienced a sharp dip of ${maxDrawdownPct}% from its high point.`,
+    };
+  }
+
+  // US Equities logic
   let maxDrawdownPct: number | null = null;
 
   if (candles && candles.length >= 10) {
@@ -261,7 +411,19 @@ export function getVolatility(
 /**
  * Determines whether the company pays cash dividends to shareholders.
  */
-export function getDividendStatus(yieldPct: number | null): DividendInfo {
+export function getDividendStatus(
+  yieldPct: number | null,
+  market: Market = "US"
+): DividendInfo {
+  if (market === "NG") {
+    return {
+      pays: false,
+      yieldPct: null,
+      label: "Not available",
+      explanation: "Dividend data not available for Nigerian stocks on the free plan.",
+    };
+  }
+
   if (yieldPct !== null && yieldPct > 0.05) {
     return {
       pays: true,
@@ -290,12 +452,14 @@ export function computeAtAGlanceOverview(params: {
   candles: CandleDataPoint[];
   beta: number | null;
   dividendYield: number | null;
+  market?: Market;
 }): AtAGlanceOverview {
+  const m = params.market || "US";
   return {
-    companySize: getCompanySize(params.marketCapMillions),
-    pricePosition: getPricePosition(params.currentPrice, params.low52, params.high52),
-    volatility: getVolatility(params.candles, params.beta),
-    dividend: getDividendStatus(params.dividendYield),
+    companySize: getCompanySize(params.marketCapMillions, m),
+    pricePosition: getPricePosition(params.currentPrice, params.low52, params.high52, m),
+    volatility: getVolatility(params.candles, params.beta, m),
+    dividend: getDividendStatus(params.dividendYield, m),
   };
 }
 

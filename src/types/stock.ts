@@ -1,7 +1,10 @@
+export type Market = "US" | "NG";
+
 export type MarketStatus = "open" | "closed" | "pre-market" | "after-hours";
 
 export interface StockQuote {
   symbol: string;
+  market?: Market;
   currentPrice: number;
   change: number;
   percentChange: number;
@@ -11,6 +14,7 @@ export interface StockQuote {
   previousClosePrice: number;
   timestamp: number;
   marketStatus: MarketStatus;
+  lastUpdated?: string;
   isMock?: boolean;
 }
 
@@ -20,13 +24,17 @@ export interface StockProfile {
   country: string;
   currency: string;
   exchange: string;
+  market?: Market;
   ipo?: string;
-  marketCapitalization: number; // in Millions USD
+  marketCapitalization: number; // in Millions USD (US) or total NGN (NG)
   shareOutstanding?: number;
   logo?: string;
   phone?: string;
   weburl?: string;
   finnhubIndustry?: string;
+  sector?: string;
+  subSector?: string;
+  marketClassification?: string;
   isMock?: boolean;
 }
 
@@ -35,9 +43,10 @@ export interface SearchResultItem {
   displaySymbol: string;
   symbol: string;
   type: string;
+  market?: Market;
 }
 
-export type TimeRange = "1D" | "1W" | "1M" | "6M" | "1Y" | "5Y";
+export type TimeRange = "1D" | "1W" | "1M" | "6M" | "1Y" | "2Y" | "5Y";
 
 export interface CandleDataPoint {
   time: string | number; // 'YYYY-MM-DD' or Unix timestamp in seconds
@@ -51,10 +60,13 @@ export interface CandleDataPoint {
 export interface HistoricalCandlesResponse {
   symbol: string;
   range: TimeRange;
+  market?: Market;
   candles: CandleDataPoint[];
   isAvailable: boolean;
   isRateLimited?: boolean;
   errorMessage?: string;
+  notes?: string;
+  lastUpdated?: string;
   isMock?: boolean;
 }
 
@@ -68,7 +80,8 @@ export interface EarningsQuarter {
 
 export interface StockFundamentals {
   symbol: string;
-  marketCap: number | null; // In Millions USD
+  market?: Market;
+  marketCap: number | null; // In Millions USD (US) or total NGN (NG)
   peRatio: number | null;
   eps: number | null;
   week52High: number | null;
@@ -78,6 +91,10 @@ export interface StockFundamentals {
   roe: number | null;
   avgVolume10D?: number | null;
   earningsTrend?: EarningsQuarter[];
+  change1mPercent?: number | null;
+  changeYtdPercent?: number | null;
+  change52wPercent?: number | null;
+  notes?: string;
   isAvailable: boolean;
   isMock?: boolean;
 }

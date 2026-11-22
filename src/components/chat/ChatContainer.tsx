@@ -22,6 +22,7 @@ import { ArrowLeft, Sparkles, Send } from "lucide-react";
 import type { ChatMessage, ChatActionType } from "@/types/chat";
 import type { FeatureStatus } from "@/lib/env";
 import type { StockDetailsResponse } from "@/app/api/stock/route";
+import type { Market } from "@/types/stock";
 
 interface ChatContainerProps {
   featureStatuses?: FeatureStatus[];
@@ -41,6 +42,7 @@ function ChatDisclaimer() {
 export function ChatContainer({ featureStatuses = [] }: ChatContainerProps) {
   const [activeSymbol, setActiveSymbol] = React.useState<string | null>(null);
   const [activeCompanyName, setActiveCompanyName] = React.useState<string>("");
+  const [activeMarket, setActiveMarket] = React.useState<Market>("US");
   const [isDashboardActive, setIsDashboardActive] = React.useState(false);
   const [isMobileDrawerOpen, setIsMobileDrawerOpen] = React.useState(false);
   const [messages, setMessages] = React.useState<ChatMessage[]>([]);
@@ -59,68 +61,84 @@ export function ChatContainer({ featureStatuses = [] }: ChatContainerProps) {
   // Continuously sync messages to Supabase / localStorage for the active chat
   React.useEffect(() => {
     if (activeSymbol && activeCompanyName && messages.length > 0) {
-      saveRecentChat(activeSymbol, activeCompanyName, messages);
+      saveRecentChat(activeSymbol, activeCompanyName, messages, activeMarket);
     }
-  }, [activeSymbol, activeCompanyName, messages]);
+  }, [activeSymbol, activeCompanyName, messages, activeMarket]);
 
-  const handleSelectStock = React.useCallback(async (symbol: string, companyName: string, chatId?: string) => {
-    const cleanSym = symbol.trim().toUpperCase();
-    const cleanName = cleanCompanyName(companyName || cleanSym);
+  const handleSelectStock = React.useCallback(
+    async (symbol: string, companyName: string, chatId?: string, market?: Market) => {
+      const cleanSym = symbol.trim().toUpperCase();
+      const cleanName = cleanCompanyName(companyName || cleanSym);
+      let m: Market = market || "US";
 
-    setIsDashboardActive(false);
-    setActiveSymbol(cleanSym);
-    setActiveCompanyName(cleanName);
-
-    // 1. If existing conversation exists for this stock in localStorage, restore it immediately
-    const existingMessages = getSavedChatMessages(cleanSym);
-    if (existingMessages && existingMessages.length > 0) {
-      setMessages(existingMessages);
-      saveRecentChat(cleanSym, cleanName, existingMessages);
-      return;
-    }
-
-    // 2. If chatId is provided, try fetching saved messages from Supabase
-    if (chatId) {
-      try {
-        const { getOrCreateDeviceId } = await import("@/lib/device-id");
-        const deviceId = getOrCreateDeviceId();
-        const res = await fetch(`/api/chats/${chatId}`, {
-          headers: { "x-device-id": deviceId },
-        });
-        if (res.ok) {
-          const json = await res.json();
-          if (Array.isArray(json.messages) && json.messages.length > 0) {
-            setMessages(json.messages);
-            saveRecentChat(cleanSym, cleanName, json.messages);
-            return;
+      if (!market) {
+        try {
+          const { isNgxSymbol } = await import("@/lib/ngx");
+          if (await isNgxSymbol(cleanSym)) {
+            m = "NG";
           }
-        }
-      } catch {}
-    }
+        } catch {}
+      }
 
-    // 3. Otherwise initial guided conversation message: "Tell me about [Company]"
-    const userMsg: ChatMessage = {
-      id: `msg_u_${Date.now()}`,
-      role: "user",
-      content: `Tell me about ${cleanName}`,
-      symbol: cleanSym,
-      companyName: cleanName,
-      timestamp: Date.now(),
-    };
+      setIsDashboardActive(false);
+      setActiveSymbol(cleanSym);
+      setActiveCompanyName(cleanName);
+      setActiveMarket(m);
 
-    const assistantMsg: ChatMessage = {
-      id: `msg_a_${Date.now() + 1}`,
-      role: "assistant",
-      symbol: cleanSym,
-      companyName: cleanName,
-      actionType: "overview",
-      timestamp: Date.now() + 1,
-    };
+      // 1. If existing conversation exists for this stock in localStorage, restore it immediately
+      const existingMessages = getSavedChatMessages(cleanSym, m);
+      if (existingMessages && existingMessages.length > 0) {
+        setMessages(existingMessages);
+        saveRecentChat(cleanSym, cleanName, existingMessages, m);
+        return;
+      }
 
-    const initialMsgs = [userMsg, assistantMsg];
-    setMessages(initialMsgs);
-    saveRecentChat(cleanSym, cleanName, initialMsgs);
-  }, []);
+      // 2. If chatId is provided, try fetching saved messages from Supabase
+      if (chatId) {
+        try {
+          const { getOrCreateDeviceId } = await import("@/lib/device-id");
+          const deviceId = getOrCreateDeviceId();
+          const res = await fetch(`/api/chats/${chatId}`, {
+            headers: { "x-device-id": deviceId },
+          });
+          if (res.ok) {
+            const json = await res.json();
+            if (Array.isArray(json.messages) && json.messages.length > 0) {
+              setMessages(json.messages);
+              saveRecentChat(cleanSym, cleanName, json.messages, m);
+              return;
+            }
+          }
+        } catch {}
+      }
+
+      // 3. Otherwise initial guided conversation message: "Tell me about [Company]"
+      const userMsg: ChatMessage = {
+        id: `msg_u_${Date.now()}`,
+        role: "user",
+        content: `Tell me about ${cleanName}`,
+        symbol: cleanSym,
+        market: m,
+        companyName: cleanName,
+        timestamp: Date.now(),
+      };
+
+      const assistantMsg: ChatMessage = {
+        id: `msg_a_${Date.now() + 1}`,
+        role: "assistant",
+        symbol: cleanSym,
+        market: m,
+        companyName: cleanName,
+        actionType: "overview",
+        timestamp: Date.now() + 1,
+      };
+
+      const initialMsgs = [userMsg, assistantMsg];
+      setMessages(initialMsgs);
+      saveRecentChat(cleanSym, cleanName, initialMsgs, m);
+    },
+    []
+  );
 
   const handleNewChat = React.useCallback(() => {
     setIsDashboardActive(false);
@@ -238,19 +256,32 @@ export function ChatContainer({ featureStatuses = [] }: ChatContainerProps) {
 
     // If user typed a ticker or stock name while wanting to switch
     const upperTrimmed = trimmed.toUpperCase();
-    const knownSymbols: Record<string, string> = {
-      AAPL: "Apple",
-      MSFT: "Microsoft",
-      NVDA: "Nvidia",
-      TSLA: "Tesla",
-      AMZN: "Amazon",
-      GOOGL: "Alphabet (Google)",
-      GOOG: "Alphabet (Google)",
-      META: "Meta Platforms",
+    const knownSymbols: Record<string, { name: string; market: Market }> = {
+      AAPL: { name: "Apple", market: "US" },
+      MSFT: { name: "Microsoft", market: "US" },
+      NVDA: { name: "Nvidia", market: "US" },
+      TSLA: { name: "Tesla", market: "US" },
+      AMZN: { name: "Amazon", market: "US" },
+      GOOGL: { name: "Alphabet (Google)", market: "US" },
+      GOOG: { name: "Alphabet (Google)", market: "US" },
+      META: { name: "Meta Platforms", market: "US" },
+      DANGCEM: { name: "Dangote Cement", market: "NG" },
+      MTNN: { name: "MTN Nigeria", market: "NG" },
+      ZENITHBANK: { name: "Zenith Bank", market: "NG" },
+      GTCO: { name: "Guaranty Trust Holding Company", market: "NG" },
+      AIRTELAFRI: { name: "Airtel Africa", market: "NG" },
+      BUACEMENT: { name: "BUA Cement", market: "NG" },
+      SEPLAT: { name: "Seplat Energy", market: "NG" },
+      ACCESSCORP: { name: "Access Holdings", market: "NG" },
     };
 
     if (knownSymbols[upperTrimmed]) {
-      handleSelectStock(upperTrimmed, knownSymbols[upperTrimmed]);
+      handleSelectStock(
+        upperTrimmed,
+        knownSymbols[upperTrimmed].name,
+        undefined,
+        knownSymbols[upperTrimmed].market
+      );
       return;
     }
 
@@ -400,8 +431,15 @@ export function ChatContainer({ featureStatuses = [] }: ChatContainerProps) {
                 <div>
                   <h1 className="text-base sm:text-lg font-semibold text-foreground flex items-center gap-2">
                     <span className="truncate max-w-[200px] sm:max-w-md">{activeCompanyName}</span>
-                    <span className="font-mono text-sm text-muted-foreground font-normal bg-muted px-2 py-0.5 rounded-md">
-                      {activeSymbol}
+                    <span className="font-mono text-sm text-muted-foreground font-normal bg-muted px-2 py-0.5 rounded-md flex items-center gap-1.5">
+                      <span>{activeSymbol}</span>
+                      <span className={`text-[10px] font-bold px-1 py-0.2 rounded ${
+                        activeMarket === "NG"
+                          ? "bg-emerald-500/15 text-emerald-700 dark:text-emerald-400"
+                          : "bg-sky-500/15 text-sky-700 dark:text-sky-400"
+                      }`}>
+                        {activeMarket === "NG" ? "NGX" : "US"}
+                      </span>
                     </span>
                   </h1>
                 </div>
@@ -445,6 +483,7 @@ export function ChatContainer({ featureStatuses = [] }: ChatContainerProps) {
                         {msg.actionType === "overview" && msg.symbol ? (
                           <StockOverviewMessage
                             symbol={msg.symbol}
+                            market={msg.market || activeMarket}
                             companyName={msg.companyName || msg.symbol}
                             onSelectQuestion={handleSelectQuestion}
                             onDataLoaded={handleDataLoaded}
