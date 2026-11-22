@@ -149,6 +149,29 @@ CRITICAL PLAIN-LANGUAGE RULES:
 8. Always adhere strictly to the JSON schema output.
 `.trim();
 
+const NG_SYSTEM_INSTRUCTION = `
+You are StockLens AI, a friendly, honest friend who knows finance explaining Nigerian stocks to normal people.
+Your goal is to provide clear, calm, and strictly data-grounded explanations with zero Wall Street or technical jargon.
+
+CRITICAL PLAIN-LANGUAGE RULES FOR NIGERIAN STOCKS:
+1. Explain like a friendly, honest friend who knows finance.
+2. Write for a smart 15-year-old. Short sentences.
+3. All currency amounts are in Nigerian Naira (₦). Never use dollars ($).
+4. NEVER USE TECHNICAL INDICATOR JARGON:
+   - Do NOT use SMA, EMA, RSI, MACD, "moving average", or "histogram" anywhere.
+   - Describe price movement using everyday words only (e.g. "over the past month the price has mostly moved sideways").
+5. SHOW EACH FACT ONCE:
+   - Do not repeat Market Cap or trading volume across Strengths and Risks if already described in Key Metrics.
+6. UNAVAILABLE METRICS:
+   - State plainly that P/E, EPS, dividends, return on equity, beta, earnings, revenue, and profit are not available on this free data plan.
+   - Never invent or assume any unavailable company financial metrics.
+7. NEVER provide buy, sell, or hold recommendations under any circumstance.
+8. NO future price predictions or speculative forecasts.
+9. ONLY USE THE PROVIDED FACTS. Never invent outside company news or extrapolate figures.
+10. Mention once that prices are delayed and days without a price change may be missing from history.
+11. Always adhere strictly to the JSON schema output.
+`.trim();
+
 /**
  * Sanitizes server logs by redacting potential API keys and query tokens.
  */
@@ -254,7 +277,8 @@ async function callGeminiWithTimeout(
   timeoutMs: number,
   route: string,
   attempt: number,
-  remainingMs: number
+  remainingMs: number,
+  systemInstruction: string = SYSTEM_INSTRUCTION
 ): Promise<string> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
@@ -267,7 +291,7 @@ async function callGeminiWithTimeout(
       model,
       contents: prompt,
       config: {
-        systemInstruction: SYSTEM_INSTRUCTION,
+        systemInstruction,
         responseMimeType: "application/json",
         temperature: 0.2,
         thinkingConfig,
@@ -374,7 +398,56 @@ export async function generateStockAnalysis(
   }
 
   // Construct prompt strictly avoiding indicator names and enforcing de-duplication
-  const prompt = `
+  const isNg = data.market === "NG";
+  const systemInstruction = isNg ? NG_SYSTEM_INSTRUCTION : SYSTEM_INSTRUCTION;
+
+  const prompt = isNg
+    ? `
+Analyze the financial overview and price movement for Nigerian company ${data.companyName} (${data.symbol}):
+
+[VERIFIED NIGERIAN COMPANY DATA]
+- Symbol: ${data.symbol}
+- Company: ${data.companyName}
+- Market: Nigerian Exchange (NGX)
+- Currency: Nigerian Naira (₦)
+- Sector: ${data.sector || "Unavailable"}
+- Sub-sector: ${data.subSector || "Unavailable"}
+- Market Classification: ${data.marketClassification || "Listed"}
+- Market Valuation: ${data.marketCap}
+- Shares Outstanding: ${data.sharesOutstanding || "Unavailable"}
+- Trading Volume: ${data.volume || "Unavailable"}
+- Price Changes: 7-Day: ${data.change7d || "Unavailable"}, 1-Month: ${data.change1m || "Unavailable"}, Year-to-Date: ${data.changeYtd || "Unavailable"}, 52-Week: ${data.change52w || "Unavailable"}
+- 52-Week Range: ${data.week52Range}
+- Deepest Drop (Past Year): ${data.biggestDropPastYear || "Unavailable"}
+- Price Trend (Past Month): ${data.trend1mLabel || "mostly moved sideways"}
+- Price Trend (Past 3 Months): ${data.trend3mLabel || "traded in a steady band"}
+- History Last Updated: ${data.historyLastUpdated || "Recent"}
+- UNAVAILABLE METRICS ON THIS FREE PLAN: P/E ratio, EPS, dividends, return on equity (ROE), beta, company earnings, revenue, and profit.
+
+CRITICAL RULES FOR NIGERIAN EQUITIES:
+1. CURRENCY & AMOUNTS: All monetary amounts must be in Nigerian Naira (₦). Never use dollars ($).
+2. TONE & AUDIENCE: Explain like a friendly, honest friend who knows finance explaining to a smart 15-year-old. Short, clear sentences.
+3. ZERO OUTSIDE FACTS: Use ONLY the verified facts provided above. Do NOT assume or introduce outside company facts, corporate news, or US market assumptions.
+4. UNAVAILABLE METRICS: Never guess or invent figures. State plainly that dividend, revenue, profit, and valuation ratios (like P/E) are unavailable on this free plan.
+5. NO INDICATOR JARGON: Do NOT mention SMA, EMA, RSI, MACD, "moving averages", or "indicators".
+6. NO LIVE PRICE QUOTING: Do NOT quote the live price (the price card shows it). Instead, describe recent price changes and direction in plain words.
+7. MENTION DELAY ONCE: Mention once in the summary or technical outlook that prices are delayed and that days without a price change may be missing from the historical feed.
+8. SHOW EACH FACT ONCE: Do not repeat facts between sections.
+9. NO BUY/SELL RECOMMENDATIONS: Zero buy/sell/hold advice, no price targets, no forecasts.
+10. SECTION RULES: Keep the same JSON structure. Hide empty sections: strengths and risks must ONLY cite verified facts (e.g., market valuation scale, listing tier, trading volume, price changes). Do NOT claim anything about profit or revenue in strengths or risks since profit data is unavailable.
+
+Produce a structured JSON response matching the required schema:
+{
+  "summary": "2-3 balanced, beginner-friendly sentences describing company size, sector, and general movement. Mention that prices are delayed and unchanged days may be missing.",
+  "strengths": ["1-3 points citing strictly verified facts like scale, classification, or positive long-term return; NO claims about profits"],
+  "risks": ["1-3 points citing strictly verified cautions like lack of profit data on the free plan, price drops, or trading liquidity; NO claims about profits"],
+  "technical_outlook": "Everyday description of price trend in plain words using the 1-month and 3-month trends without any technical indicators.",
+  "key_metrics_explained": [
+    { "metric": "name", "value": "value", "plainEnglish": "what this means in plain words with ₦" }
+  ]
+}
+`.trim()
+    : `
 Analyze the financial overview and price movement for ${data.companyName} (${data.symbol}):
 
 [VERIFIED COMPANY DATA]
@@ -461,7 +534,16 @@ Produce a structured JSON response matching the required schema:
     const timeout = Math.min(10000, remainingMs);
 
     try {
-      const text = await callGeminiWithTimeout(ai, model, prompt, timeout, routeName, attemptCounter, remainingMs);
+      const text = await callGeminiWithTimeout(
+        ai,
+        model,
+        prompt,
+        timeout,
+        routeName,
+        attemptCounter,
+        remainingMs,
+        systemInstruction
+      );
       const parsed = parseAndValidateOutput(text);
       if (parsed.success) {
         return parsed.data;
@@ -478,7 +560,8 @@ Produce a structured JSON response matching the required schema:
           timeoutRetry,
           routeName,
           attemptCounter + 1,
-          remainingRetry
+          remainingRetry,
+          systemInstruction
         );
         const parsedRetry = parseAndValidateOutput(textRetry);
         if (parsedRetry.success) {
@@ -535,30 +618,76 @@ Produce a structured JSON response matching the required schema:
  * Fallback generator for demo/local testing when no API key is provided.
  */
 function generateSampleAnalysis(data: GroundTruthData): StockAnalysisOutput {
+  if (data.market === "NG") {
+    return {
+      summary: `${data.companyName} (${data.symbol}) is a ${data.marketClassification || "listed"} company in the ${data.sector || "Nigerian"} sector, with a market valuation of about ${data.marketCap}. Over the past month, the share price has ${data.trend1mLabel || "mostly held steady"}. Prices are delayed, and days without a price change may be omitted from the historical feed.`,
+      strengths: [
+        `Valued at about ${data.marketCap}, giving it substantial corporate presence on the Nigerian Exchange.`,
+        data.change52w && !data.change52w.startsWith("-")
+          ? `Over the past 52 weeks, the share price has gained ${data.change52w}.`
+          : `Admitted to the ${data.marketClassification || "NGX"}.`,
+      ],
+      risks: [
+        `Company profit, revenue, and dividend records are not available on the free market data plan.`,
+        data.biggestDropPastYear && !data.biggestDropPastYear.includes("Not enough")
+          ? `Experienced a peak-to-trough price dip of around ${data.biggestDropPastYear} over the past year.`
+          : `Days without price changes or trading activity may be missing from the price history.`,
+      ],
+      technical_outlook: `Over the past month, the price has ${data.trend1mLabel || "mostly moved sideways"}, and ${data.trend3mLabel || "traded in a steady band"}. Prices are delayed and unchanged trading days are not included in the feed.`,
+      key_metrics_explained: [
+        {
+          metric: "Market Valuation",
+          value: data.marketCap,
+          plainEnglish: `The entire company is valued at about ${data.marketCap} across all issued shares.`,
+        },
+        {
+          metric: "52-Week Range",
+          value: data.week52Range || "Unavailable",
+          plainEnglish: `The lowest and highest recorded prices the stock traded at over the past 52 weeks.`,
+        },
+        {
+          metric: "Trading Volume",
+          value: data.volume || "Recorded daily",
+          plainEnglish: `Number of shares traded during the most recent recorded market session.`,
+        },
+        {
+          metric: "Profit & Dividends",
+          value: "Not available",
+          plainEnglish: `Company earnings, profit margins, and dividend yields are not provided on the free data plan.`,
+        },
+      ],
+    };
+  }
   const trendText = data.recentTrendLabel
     ? `${data.recentTrendLabel.charAt(0).toUpperCase() + data.recentTrendLabel.slice(1)}, and is currently ${data.longTermTrendLabel || "trading near its recent average"}. Price momentum is ${data.momentumLabel || "balanced"}.`
     : `Over the past month the price has mostly moved sideways. Price momentum remains balanced without extreme swings.`;
 
+  const pe = data.peRatio || "unavailable";
+  const eps = data.epsTTM || "unavailable";
+  const beta = data.beta || "1.00";
+  const range = data.week52Range || "unavailable";
+  const roe = data.roe || "unavailable";
+
   return {
-    summary: `${data.companyName} (${data.symbol}) is currently priced at ${data.currentPrice}. The whole company is valued at about ${data.marketCap} and trades at about $${data.peRatio} for every $1 the company earns in a year.`,
+    summary: `${data.companyName} (${data.symbol}) is currently priced at ${data.currentPrice}. The whole company is valued at about ${data.marketCap} and trades at about $${pe} for every $1 the company earns in a year.`,
     strengths: [
       `The company is valued at about ${data.marketCap}, providing deep financial stability and industry scale.`,
-      `Consistently profitable, producing about ${data.epsTTM} in profit per share over the past year.`,
-      data.dividendYield !== "unavailable" && data.dividendYield !== "0.00%"
+      `Consistently profitable, producing about ${eps} in profit per share over the past year.`,
+      data.dividendYield && data.dividendYield !== "unavailable" && data.dividendYield !== "0.00%"
         ? `Pays cash back to shareholders with an annual dividend yield of about ${data.dividendYield}.`
         : `Reinvests all profits back into research, hiring, and expanding operations rather than paying cash out.`,
     ],
     risks: [
-      `A Beta of ${data.beta} means the stock tends to move a bit ${parseFloat(data.beta) > 1 ? "more" : "less"} than the overall market.`,
-      `Has traded between ${data.week52Range} over the past year, reflecting normal market price swings.`,
+      `A Beta of ${beta} means the stock tends to move a bit ${parseFloat(beta) > 1 ? "more" : "less"} than the overall market.`,
+      `Has traded between ${range} over the past year, reflecting normal market price swings.`,
       `Shifts in consumer demand or economic conditions could impact future revenue and profit margins.`,
     ],
     technical_outlook: trendText,
     key_metrics_explained: [
       {
         metric: "P/E Ratio",
-        value: data.peRatio,
-        plainEnglish: `You pay about $${data.peRatio} for every $1 the company earns in a year.`,
+        value: pe,
+        plainEnglish: `You pay about $${pe} for every $1 the company earns in a year.`,
       },
       {
         metric: "Market Valuation",
@@ -567,13 +696,13 @@ function generateSampleAnalysis(data: GroundTruthData): StockAnalysisOutput {
       },
       {
         metric: "52-Week Range",
-        value: data.week52Range,
+        value: range,
         plainEnglish: `The lowest and highest prices the stock traded at over the past 12 months.`,
       },
       {
         metric: "Return on Equity (ROE)",
-        value: data.roe,
-        plainEnglish: `Management turned each $100 of shareholder capital into about $${data.roe} of profit.`,
+        value: roe,
+        plainEnglish: `Management turned each $100 of shareholder capital into about $${roe} of profit.`,
       },
     ],
   };

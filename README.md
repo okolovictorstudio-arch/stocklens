@@ -22,9 +22,13 @@ StockLens supports both **US Equities** (NYSE, NASDAQ) and the **Nigerian Exchan
   - iTick 4-requests-per-minute queue ensuring free plan compliance (limit: 5 req/min).
   - 400-day cache retention in Supabase `api_cache` ensuring historical data survives beyond key expiration.
   - Background refresh after 7 days that always falls back to the last known good copy on failure.
-- **AI Stock Overviews**:
-  - Plain-language AI breakdowns powered by Google Gemini for US stocks.
-  - Clear neutral status for Nigerian stocks while Step C is finalized.
+- **AI Stock Overviews & Quick Answers**:
+  - Plain-language AI breakdowns powered by Google Gemini for both US and Nigerian stocks.
+  - Nigerian overviews strictly grounded in verified facts from NGN Market and iTick: amounts in Naira (`₦`), zero outside company assumptions, explicit unavailable metrics list (P/E, EPS, dividends, ROE, beta, profit), no indicator names, and clear disclosure of price delay.
+  - Code-computed Quick Summary fallback for both US and NG when Gemini is busy or daily limits are reached.
+  - Transparent "Data used" verification drawer displaying exact numbers sent to the AI.
+  - Code-computed quick questions with zero Gemini calls and no buy/sell verdicts.
+  - Market-aware investment question ("What if I'd invested ₦100,000 earlier?") with friendly "coming soon" cards for NG historical simulation and stock comparison (arriving in Step D).
 
 ---
 

@@ -180,6 +180,7 @@ export function ChatContainer({ featureStatuses = [] }: ChatContainerProps) {
         role: "user",
         content: questionText,
         symbol: activeSymbol || undefined,
+        market: activeMarket,
         timestamp: Date.now(),
       };
 
@@ -194,6 +195,10 @@ export function ChatContainer({ featureStatuses = [] }: ChatContainerProps) {
           marketCapMillions: stockData?.fundamentals?.marketCap ?? null,
           eps: stockData?.fundamentals?.eps ?? null,
           roe: stockData?.fundamentals?.roe ?? null,
+          market: activeMarket,
+          change1mPercent: stockData?.fundamentals?.change1mPercent ?? null,
+          changeYtdPercent: stockData?.fundamentals?.changeYtdPercent ?? null,
+          change52wPercent: stockData?.fundamentals?.change52wPercent ?? null,
         });
       } else if (questionText === "Is the price high or low right now?") {
         answerText = answerPriceHighOrLow({
@@ -203,6 +208,7 @@ export function ChatContainer({ featureStatuses = [] }: ChatContainerProps) {
           low52: stockData?.fundamentals?.week52Low ?? null,
           high52: stockData?.fundamentals?.week52High ?? null,
           peRatio: stockData?.fundamentals?.peRatio ?? null,
+          market: activeMarket,
         });
       } else if (questionText === "How risky is it?") {
         answerText = answerHowRisky({
@@ -210,19 +216,27 @@ export function ChatContainer({ featureStatuses = [] }: ChatContainerProps) {
           symbol: activeSymbol || "",
           beta: stockData?.fundamentals?.beta ?? null,
           candles: stockData?.candles ?? [],
+          market: activeMarket,
+          change1mPercent: stockData?.fundamentals?.change1mPercent ?? null,
+          changeYtdPercent: stockData?.fundamentals?.changeYtdPercent ?? null,
         });
       } else if (questionText === "Does it pay dividends?") {
         answerText = answerDoesItPayDividends({
           companyName: cleanName,
           symbol: activeSymbol || "",
           dividendYield: stockData?.fundamentals?.dividendYield ?? null,
+          market: activeMarket,
         });
-      } else if (questionText === "What if I'd invested $100 earlier?" || actionType === "invested_earlier") {
-        answerText = ""; // Rendered as full InvestedEarlierCard
+      } else if (
+        questionText === "What if I'd invested $100 earlier?" ||
+        questionText === "What if I'd invested ₦100,000 earlier?" ||
+        actionType === "invested_earlier"
+      ) {
+        answerText = ""; // Rendered as full InvestedEarlierCard or coming soon card
       } else if (questionText === "Compare with another stock" || actionType === "compare") {
-        answerText = ""; // Rendered as full StockCompareCard
+        answerText = ""; // Rendered as full StockCompareCard or coming soon card
       } else {
-        answerText = `Here's what the data shows for ${cleanName} (${activeSymbol}): review the At-A-Glance card and fundamentals grid above for verified numbers. Let me know if you would like me to explain any specific metric in everyday terms!`;
+        answerText = `Here's what the data shows for ${cleanName} (${activeSymbol}): review the At-A-Glance card and overview above for verified numbers. Let me know if you would like me to explain any specific metric in everyday terms!`;
       }
 
       const assistantMsg: ChatMessage = {
@@ -230,6 +244,7 @@ export function ChatContainer({ featureStatuses = [] }: ChatContainerProps) {
         role: "assistant",
         content: answerText,
         symbol: activeSymbol || undefined,
+        market: activeMarket,
         companyName: cleanName,
         actionType: actionType || "follow_up",
         timestamp: Date.now() + 1,
@@ -237,7 +252,7 @@ export function ChatContainer({ featureStatuses = [] }: ChatContainerProps) {
 
       setMessages((prev) => [...prev, userMsg, assistantMsg]);
     },
-    [activeCompanyName, activeSymbol, messages, stockDataMap]
+    [activeCompanyName, activeMarket, activeSymbol, messages, stockDataMap]
   );
 
   const handleSendMessage = (e: React.FormEvent) => {
@@ -251,6 +266,7 @@ export function ChatContainer({ featureStatuses = [] }: ChatContainerProps) {
       role: "user",
       content: trimmed,
       symbol: activeSymbol || undefined,
+      market: activeMarket,
       timestamp: Date.now(),
     };
 
@@ -339,6 +355,7 @@ export function ChatContainer({ featureStatuses = [] }: ChatContainerProps) {
         role: "assistant",
         content: "",
         symbol: activeSymbol || undefined,
+        market: activeMarket,
         companyName: activeCompanyName,
         compareSymbol: foundCompareSym,
         actionType: "compare",
@@ -357,6 +374,7 @@ export function ChatContainer({ featureStatuses = [] }: ChatContainerProps) {
         ? ""
         : `Regarding "${trimmed}": When analyzing ${activeCompanyName || "stocks"}, we look strictly at verified numbers like price trends, market valuation, and earnings. Feel free to explore the interactive chart and metrics above. Remember that all information is educational and not financial advice.`,
       symbol: activeSymbol || undefined,
+      market: activeMarket,
       companyName: activeCompanyName,
       actionType: isInvestedEarlierQuery ? "invested_earlier" : "follow_up",
       timestamp: Date.now() + 1,
@@ -489,16 +507,38 @@ export function ChatContainer({ featureStatuses = [] }: ChatContainerProps) {
                             onDataLoaded={handleDataLoaded}
                           />
                         ) : msg.actionType === "invested_earlier" && msg.symbol ? (
-                          <InvestedEarlierCard
-                            symbol={msg.symbol}
-                            companyName={msg.companyName || msg.symbol}
-                          />
+                          (msg.market === "NG" || activeMarket === "NG") ? (
+                            <div className="rounded-2xl border border-border bg-card p-5 sm:p-6 shadow-2xs space-y-2">
+                              <h3 className="text-base font-semibold text-foreground">
+                                What if I&apos;d invested earlier?
+                              </h3>
+                              <p className="text-sm text-muted-foreground leading-relaxed">
+                                What if I&apos;d invested earlier is coming soon for Nigerian stocks.
+                              </p>
+                            </div>
+                          ) : (
+                            <InvestedEarlierCard
+                              symbol={msg.symbol}
+                              companyName={msg.companyName || msg.symbol}
+                            />
+                          )
                         ) : msg.actionType === "compare" && msg.symbol ? (
-                          <StockCompareCard
-                            baseSymbol={msg.symbol}
-                            baseCompanyName={msg.companyName || msg.symbol}
-                            initialTargetSymbol={msg.compareSymbol}
-                          />
+                          (msg.market === "NG" || activeMarket === "NG") ? (
+                            <div className="rounded-2xl border border-border bg-card p-5 sm:p-6 shadow-2xs space-y-2">
+                              <h3 className="text-base font-semibold text-foreground">
+                                Stock Comparison
+                              </h3>
+                              <p className="text-sm text-muted-foreground leading-relaxed">
+                                Comparing Nigerian stocks is coming soon.
+                              </p>
+                            </div>
+                          ) : (
+                            <StockCompareCard
+                              baseSymbol={msg.symbol}
+                              baseCompanyName={msg.companyName || msg.symbol}
+                              initialTargetSymbol={msg.compareSymbol}
+                            />
+                          )
                         ) : (
                           <div className="rounded-2xl border border-border bg-card p-5 sm:p-6 shadow-2xs space-y-3">
                             <p className="text-base text-foreground leading-relaxed whitespace-pre-line">

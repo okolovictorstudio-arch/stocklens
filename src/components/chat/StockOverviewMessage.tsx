@@ -178,7 +178,7 @@ export function StockOverviewMessage({
         lastUpdated={data.candlesLastUpdated}
       />
 
-      {/* 3. Plain-Language AI Explanation (Stopgap neutral card for NGX) */}
+      {/* 3. Plain-Language AI Explanation */}
       <AIAnalysisCard symbol={data.symbol} market={data.market} />
 
       {/* 4. Quick-Question Chips / Buttons Under Explanation */}
@@ -189,7 +189,17 @@ export function StockOverviewMessage({
         </div>
 
         <div className="flex flex-wrap gap-2.5">
-          {QUICK_QUESTIONS.map((q, idx) => (
+          {[
+            { text: "Is this company doing well?", actionType: "follow_up" as const },
+            { text: "Is the price high or low right now?", actionType: "follow_up" as const },
+            { text: "How risky is it?", actionType: "follow_up" as const },
+            {
+              text: isNG ? "What if I'd invested ₦100,000 earlier?" : "What if I'd invested $100 earlier?",
+              actionType: "invested_earlier" as const,
+            },
+            { text: "Does it pay dividends?", actionType: "follow_up" as const },
+            { text: "Compare with another stock", actionType: "compare" as const },
+          ].map((q, idx) => (
             <button
               key={idx}
               type="button"

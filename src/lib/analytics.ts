@@ -3,6 +3,7 @@
  * Built for everyday investors and beginners with plain-language interpretations.
  */
 import type { CandleDataPoint, Market } from "@/types/stock";
+import type { StockAnalysisOutput, GroundTruthData } from "@/types/analysis";
 
 export interface CompanySizeInfo {
   label: "Giant" | "Large" | "Medium" | "Small";
@@ -1011,6 +1012,126 @@ export function buildQuickSummary(params: {
 }
 
 /**
+ * Computes plain trend labels for NGX stocks over 1 month and 3 months
+ * strictly adhering to the step-series rule (using last known close on or before each date).
+ */
+export function computeNgxPriceTrends(
+  candles: CandleDataPoint[],
+  latestPrice: number
+): {
+  trend1m: string;
+  trend3m: string;
+} {
+  if (!candles || candles.length === 0 || !latestPrice || latestPrice <= 0) {
+    return {
+      trend1m: "held steady with limited trade frequency",
+      trend3m: "traded within a steady band",
+    };
+  }
+
+  const lastBar = candles[candles.length - 1];
+  const lastTime = typeof lastBar.time === "number"
+    ? lastBar.time
+    : Math.floor(new Date(lastBar.time).getTime() / 1000);
+
+  const t1m = lastTime - 30 * 86_400;
+  const t3m = lastTime - 90 * 86_400;
+
+  let bar1m: CandleDataPoint | null = null;
+  let bar3m: CandleDataPoint | null = null;
+
+  for (const c of candles) {
+    const t = typeof c.time === "number" ? c.time : Math.floor(new Date(c.time).getTime() / 1000);
+    if (t <= t1m) {
+      bar1m = c;
+    }
+    if (t <= t3m) {
+      bar3m = c;
+    }
+  }
+
+  let trend1m = "mostly moved sideways over the past month";
+  if (bar1m && bar1m.close > 0) {
+    const diffPct = ((latestPrice - bar1m.close) / bar1m.close) * 100;
+    if (diffPct > 10) trend1m = "risen significantly over the past month";
+    else if (diffPct > 2) trend1m = "risen moderately over the past month";
+    else if (diffPct < -10) trend1m = "fallen sharply over the past month";
+    else if (diffPct < -2) trend1m = "drifted lower over the past month";
+  }
+
+  let trend3m = "traded in a steady band over the past three months";
+  if (bar3m && bar3m.close > 0) {
+    const diffPct = ((latestPrice - bar3m.close) / bar3m.close) * 100;
+    if (diffPct > 15) trend3m = "trended strongly higher over the past three months";
+    else if (diffPct > 3) trend3m = "trended moderately higher over the past three months";
+    else if (diffPct < -15) trend3m = "trended noticeably lower over the past three months";
+    else if (diffPct < -3) trend3m = "trended slightly lower over the past three months";
+  }
+
+  return { trend1m, trend3m };
+}
+
+/**
+ * Builds a code-computed Quick Summary for Nigerian stocks when Gemini is unavailable.
+ * Size, price position in the year, ups and downs, recent changes, and explicit note
+ * that dividend and profit data are not available on the free plan.
+ */
+export function buildNgxQuickSummary(data: GroundTruthData): StockAnalysisOutput {
+  const summary = `${data.companyName} (${data.symbol}) is a ${data.marketClassification || "listed"} company in the ${data.sector || "Nigerian"} sector${data.subSector ? ` (${data.subSector})` : ""}, valued at about ${data.marketCap}. Over the past month, the price has ${data.trend1mLabel || "mostly moved sideways"}. Dividend and profit data are not available on the free plan.`;
+
+  const strengths: string[] = [
+    `Valued at about ${data.marketCap}, providing significant corporate scale on the Nigerian Exchange.`,
+  ];
+  if (data.change52w && !data.change52w.startsWith("-")) {
+    strengths.push(`Over the past 52 weeks, the share price has gained ${data.change52w}.`);
+  } else if (data.marketClassification) {
+    strengths.push(`Admitted to the ${data.marketClassification} on the NGX.`);
+  }
+
+  const risks: string[] = [
+    `Company profit, revenue, and dividend records are not available on the free market data plan.`,
+  ];
+  if (data.change1m && data.change1m.startsWith("-")) {
+    risks.push(`Over the past month, the share price has experienced a pullback of ${data.change1m}.`);
+  } else {
+    risks.push(`Days without price changes or trading activity may be missing from the price history.`);
+  }
+
+  const technical_outlook = `Over the past month, the price has ${data.trend1mLabel || "mostly held steady"}, and ${data.trend3mLabel || "traded in a steady band"}. Prices are delayed, and days without a price change may be omitted from the historical feed.`;
+
+  const key_metrics_explained = [
+    {
+      metric: "Market Valuation",
+      value: data.marketCap,
+      plainEnglish: "The estimated total worth of all the company's shares on the Nigerian Exchange.",
+    },
+    {
+      metric: "52-Week Range",
+      value: data.week52Range || "Unavailable",
+      plainEnglish: "The lowest and highest recorded prices over the past year.",
+    },
+    {
+      metric: "Deepest Dip (1Y)",
+      value: data.biggestDropPastYear || "Unavailable",
+      plainEnglish: "The largest price drop from a peak over the past year.",
+    },
+    {
+      metric: "Unavailable Metrics",
+      value: "P/E, Dividends, Profit",
+      plainEnglish: "Dividend, profit, and earnings records are not available for Nigerian stocks on the free plan.",
+    },
+  ];
+
+  return {
+    summary,
+    strengths,
+    risks,
+    technical_outlook,
+    key_metrics_explained,
+  };
+}
+
+/**
  * Direct code-computed answer for "Is the price high or low right now?" (0 Gemini calls).
  */
 export function answerPriceHighOrLow(params: {
@@ -1020,8 +1141,31 @@ export function answerPriceHighOrLow(params: {
   low52: number | null;
   high52: number | null;
   peRatio?: number | null;
+  market?: Market;
 }): string {
-  const { companyName, symbol, currentPrice, low52, high52, peRatio } = params;
+  const { companyName, symbol, currentPrice, low52, high52, peRatio, market = "US" } = params;
+
+  if (market === "NG") {
+    if (!low52 || !high52 || high52 <= low52) {
+      return `For ${companyName} (${symbol}), the current price is ₦${currentPrice.toLocaleString(undefined, { minimumFractionDigits: 0, maximumFractionDigits: 2 })}. Without a verified 52-week trading range reported, we look at recent daily closes to observe its price corridor. Informational only. Not financial advice.`;
+    }
+
+    const rangeSpan = high52 - low52;
+    const ratio = (currentPrice - low52) / rangeSpan;
+    const posPct = Math.round(ratio * 100);
+
+    let positionText = "";
+    if (ratio <= 0.33) {
+      positionText = `currently trading near its yearly low (about ${posPct}% up from the bottom of its 52-week range). Buyers are paying less per share than they did for most of the past year.`;
+    } else if (ratio >= 0.67) {
+      positionText = `currently trading near its yearly high (about ${posPct}% toward the top of its 52-week range). The stock has seen strong momentum, meaning current buyers are paying toward the higher end of its 12-month corridor.`;
+    } else {
+      positionText = `trading in the middle of its yearly corridor (about ${posPct}% of the way between its low and high). Price levels are balanced compared to the past 12 months.`;
+    }
+
+    return `${companyName} (${symbol}) is ${positionText} Over the past year, it has traded between ₦${low52.toLocaleString()} and ₦${high52.toLocaleString()}. Informational only. Not financial advice.`;
+  }
+
   if (!low52 || !high52 || high52 <= low52) {
     return `For ${companyName} (${symbol}), the current price is $${currentPrice.toFixed(2)}. Without full 52-week trading bounds reported, we look at recent daily closes to monitor its ongoing price corridor.`;
   }
@@ -1055,8 +1199,40 @@ export function answerHowRisky(params: {
   symbol: string;
   beta: number | null;
   candles: CandleDataPoint[];
+  market?: Market;
+  change1mPercent?: number | null;
+  changeYtdPercent?: number | null;
 }): string {
-  const { companyName, symbol, beta, candles } = params;
+  const {
+    companyName,
+    symbol,
+    beta,
+    candles,
+    market = "US",
+    change1mPercent,
+    changeYtdPercent,
+  } = params;
+
+  if (market === "NG") {
+    const vol = getVolatility(candles, null, "NG");
+    const dropText =
+      vol.maxDrawdownPct !== null
+        ? `its deepest price drop over the past year was around ${vol.maxDrawdownPct}% from a peak.`
+        : "price history is compiling.";
+
+    const mText =
+      change1mPercent !== null && change1mPercent !== undefined
+        ? ` Over the past month, the share price has moved ${change1mPercent >= 0 ? "up" : "down"} ${Math.abs(change1mPercent).toFixed(1)}%.`
+        : "";
+
+    const ytdText =
+      changeYtdPercent !== null && changeYtdPercent !== undefined
+        ? ` Year-to-date, it has moved ${changeYtdPercent >= 0 ? "up" : "down"} ${Math.abs(changeYtdPercent).toFixed(1)}%.`
+        : "";
+
+    return `Price stability for ${companyName} (${symbol}) is rated as ${vol.label.toLowerCase()}. From the available closes, ${dropText}${mText}${ytdText} Days without a price change may be omitted from the feed. Past performance does not predict the future. Informational only. Not financial advice.`;
+  }
+
   const vol = getVolatility(candles, beta);
 
   let betaText = "tends to move closely alongside the overall market";
@@ -1083,10 +1259,16 @@ export function answerDoesItPayDividends(params: {
   companyName: string;
   symbol: string;
   dividendYield: number | null;
+  market?: Market;
 }): string {
-  const { companyName, symbol, dividendYield } = params;
+  const { companyName, symbol, dividendYield, market = "US" } = params;
+
+  if (market === "NG") {
+    return "We don't have dividend data for Nigerian stocks on the free plan.";
+  }
+
   if (dividendYield && dividendYield > 0) {
-    const annualPer100 = (dividendYield).toFixed(2);
+    const annualPer100 = dividendYield.toFixed(2);
     return `Yes, ${companyName} (${symbol}) pays an annual dividend yield of about ${dividendYield.toFixed(2)}%. That means for every $100 worth of shares you hold, the company pays about $${annualPer100} back to you in cash each year, usually divided into four quarterly payments. Informational only. Not financial advice.`;
   }
 
@@ -1103,8 +1285,45 @@ export function answerIsCompanyDoingWell(params: {
   eps: number | null;
   roe: number | null;
   existingSummary?: string;
+  market?: Market;
+  change1mPercent?: number | null;
+  changeYtdPercent?: number | null;
+  change52wPercent?: number | null;
 }): string {
-  const { companyName, symbol, marketCapMillions, eps, roe, existingSummary } = params;
+  const {
+    companyName,
+    symbol,
+    marketCapMillions,
+    eps,
+    roe,
+    existingSummary,
+    market = "US",
+    change1mPercent,
+    changeYtdPercent,
+    change52wPercent,
+  } = params;
+
+  if (market === "NG") {
+    const m1Text =
+      change1mPercent !== null && change1mPercent !== undefined
+        ? `1 month: ${change1mPercent >= 0 ? "+" : ""}${change1mPercent.toFixed(1)}%`
+        : null;
+    const ytdText =
+      changeYtdPercent !== null && changeYtdPercent !== undefined
+        ? `year to date: ${changeYtdPercent >= 0 ? "+" : ""}${changeYtdPercent.toFixed(1)}%`
+        : null;
+    const w52Text =
+      change52wPercent !== null && change52wPercent !== undefined
+        ? `52 weeks: ${change52wPercent >= 0 ? "+" : ""}${change52wPercent.toFixed(1)}%`
+        : null;
+
+    const changes = [m1Text, ytdText, w52Text].filter(Boolean).join(", ");
+    const perfDesc = changes
+      ? `Looking at share-price performance: ${changes}.`
+      : "Looking at share-price performance, trade activity follows reported market quotes.";
+
+    return `For ${companyName} (${symbol}), company profit and revenue data are not available on this free plan. ${perfDesc} Past performance does not predict the future. Informational only. Not financial advice.`;
+  }
 
   if (existingSummary && existingSummary.trim().length > 20) {
     return `${existingSummary} Management generated $${eps !== null ? eps.toFixed(2) : "--"} in profit per share over the past year. Informational only. Not financial advice.`;
