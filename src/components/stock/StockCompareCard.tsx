@@ -14,6 +14,7 @@ import {
   Clock,
   ArrowRightLeft,
   Info,
+  HelpCircle,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -23,18 +24,22 @@ import { NormalizedCompareChart } from "@/components/stock/NormalizedCompareChar
 import { CompareStockPicker } from "@/components/stock/CompareStockPicker";
 import type { StockCompareMetrics, NormalizedComparisonResult } from "@/lib/analytics";
 import type { StockCompareAIResponse } from "@/types/analysis";
+import type { Market } from "@/types/stock";
 
 interface StockCompareCardProps {
   baseSymbol: string;
   baseCompanyName: string;
+  baseMarket?: Market;
   initialTargetSymbol?: string;
   initialTargetCompanyName?: string;
+  initialTargetMarket?: Market;
 }
 
 interface CompareDataResponse {
   stockA: StockCompareMetrics;
   stockB: StockCompareMetrics;
-  normalized: Record<"1Y" | "3Y" | "5Y", NormalizedComparisonResult>;
+  normalized: Record<string, NormalizedComparisonResult>;
+  isCrossMarket?: boolean;
 }
 
 interface CompareAIResponsePayload {
@@ -43,13 +48,70 @@ interface CompareAIResponsePayload {
   errorType?: string;
 }
 
+function getDividendAnswer(a: StockCompareMetrics, b: StockCompareMetrics): string {
+  const isNgA = a.market === "NG";
+  const isNgB = b.market === "NG";
+  if (isNgA && isNgB) {
+    return "Dividend data is not available for Nigerian stocks on the free plan.";
+  }
+  if (isNgA !== isNgB) {
+    const ngStock = isNgA ? a : b;
+    const usStock = isNgA ? b : a;
+    return `${usStock.companyName} pays ${usStock.dividendLabel}, while dividend records for ${ngStock.companyName} are not available on the free data plan.`;
+  }
+  const yieldA = a.dividendYield || 0;
+  const yieldB = b.dividendYield || 0;
+  if (yieldA > yieldB) {
+    return `${a.companyName} offers a higher dividend yield (${a.dividendLabel}) than ${b.companyName} (${b.dividendLabel}).`;
+  }
+  if (yieldB > yieldA) {
+    return `${b.companyName} offers a higher dividend yield (${b.dividendLabel}) than ${a.companyName} (${a.dividendLabel}).`;
+  }
+  if (yieldA > 0) {
+    return `Both ${a.companyName} and ${b.companyName} pay similar cash dividends (${a.dividendLabel}).`;
+  }
+  return `Neither ${a.companyName} nor ${b.companyName} pays a cash dividend; both reinvest earnings into growth.`;
+}
+
+function getGrowthAnswer(a: StockCompareMetrics, b: StockCompareMetrics): string {
+  if (a.return1Y === null || b.return1Y === null) {
+    return "1-year return data is not fully available for both companies.";
+  }
+  const diff = Math.abs(Math.round((a.return1Y - b.return1Y) * 10) / 10);
+  if (a.return1Y > b.return1Y) {
+    return `${a.companyName} grew more over the past year (${a.return1Y >= 0 ? "+" : ""}${a.return1Y}% vs ${b.return1Y >= 0 ? "+" : ""}${b.return1Y}%), a difference of ${diff} percentage points.`;
+  }
+  if (b.return1Y > a.return1Y) {
+    return `${b.companyName} grew more over the past year (${b.return1Y >= 0 ? "+" : ""}${b.return1Y}% vs ${a.return1Y >= 0 ? "+" : ""}${a.return1Y}%), a difference of ${diff} percentage points.`;
+  }
+  return `Both companies had identical 1-year returns of ${a.return1Y}%.`;
+}
+
+function getVolatilityAnswer(a: StockCompareMetrics, b: StockCompareMetrics): string {
+  if (
+    typeof a.maxDrawdownPct === "number" &&
+    typeof b.maxDrawdownPct === "number" &&
+    a.maxDrawdownPct !== b.maxDrawdownPct
+  ) {
+    const bigger = a.maxDrawdownPct > b.maxDrawdownPct ? a : b;
+    const smaller = a.maxDrawdownPct > b.maxDrawdownPct ? b : a;
+    return `${bigger.companyName} experienced bigger swings, with a maximum drop of ${bigger.maxDrawdownPct}% compared to ${smaller.maxDrawdownPct}% for ${smaller.companyName}.`;
+  }
+  return `${a.companyName}'s volatility is rated as ${a.upsAndDownsLabel.toLowerCase()}, while ${b.companyName}'s volatility is rated as ${b.upsAndDownsLabel.toLowerCase()}.`;
+}
+
 export function StockCompareCard({
   baseSymbol,
   baseCompanyName,
+  baseMarket = "US",
   initialTargetSymbol,
+  initialTargetMarket,
 }: StockCompareCardProps) {
   const [targetSymbol, setTargetSymbol] = React.useState<string | null>(
     initialTargetSymbol || null
+  );
+  const [targetMarket, setTargetMarket] = React.useState<Market | undefined>(
+    initialTargetMarket
   );
   const [isPickingTarget, setIsPickingTarget] = React.useState<boolean>(
     !initialTargetSymbol
@@ -76,7 +138,9 @@ export function StockCompareCard({
       setAiData(null);
 
       try {
-        const url = `/api/compare?base=${encodeURIComponent(baseSymbol)}&target=${encodeURIComponent(currentTarget)}`;
+        const marketAParam = baseMarket ? `&marketA=${baseMarket}` : "";
+        const marketBParam = targetMarket ? `&marketB=${targetMarket}` : "";
+        const url = `/api/compare?base=${encodeURIComponent(baseSymbol)}&target=${encodeURIComponent(currentTarget)}${marketAParam}${marketBParam}`;
         const res = await fetch(url);
 
         if (!res.ok) {
@@ -109,7 +173,7 @@ export function StockCompareCard({
     return () => {
       isCancelled = true;
     };
-  }, [baseSymbol, targetSymbol, retryKey]);
+  }, [baseSymbol, baseMarket, targetSymbol, targetMarket, retryKey]);
 
   // 2. Fetch AI comparison narrative strictly AFTER numbers have rendered
   React.useEffect(() => {
@@ -160,8 +224,10 @@ export function StockCompareCard({
       <CompareStockPicker
         baseSymbol={baseSymbol}
         baseCompanyName={baseCompanyName}
-        onSelectTarget={(sym) => {
+        baseMarket={baseMarket}
+        onSelectTarget={(sym, _name, mkt) => {
           setTargetSymbol(sym);
+          setTargetMarket(mkt);
           setIsPickingTarget(false);
         }}
         onCancel={targetSymbol ? () => setIsPickingTarget(false) : undefined}
@@ -223,7 +289,8 @@ export function StockCompareCard({
     );
   }
 
-  const { stockA, stockB, normalized } = data;
+  const { stockA, stockB, normalized, isCrossMarket } = data;
+  const isAnyNg = stockA.market === "NG" || stockB.market === "NG";
 
   return (
     <div className="rounded-2xl border border-border bg-card p-5 sm:p-6 shadow-2xs space-y-6">
@@ -252,6 +319,16 @@ export function StockCompareCard({
         </button>
       </div>
 
+      {/* Cross-Market Alert if Applicable */}
+      {isCrossMarket && (
+        <div className="flex items-start gap-2.5 rounded-xl border border-sky-500/30 bg-sky-500/10 p-3.5 text-xs sm:text-sm text-sky-950 dark:text-sky-200">
+          <Info className="size-4.5 shrink-0 text-sky-600 dark:text-sky-400 mt-0.5" />
+          <p className="leading-relaxed font-medium">
+            Currencies differ and exchange-rate changes are not included. Currency-specific prices are hidden below so you can compare company scale and percentage performance directly.
+          </p>
+        </div>
+      )}
+
       {/* Side-by-side Cards: Stacks under 640px, side by side from tablet up */}
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
         {/* Card 1: Stock A */}
@@ -264,19 +341,43 @@ export function StockCompareCard({
                   {stockA.companyName}
                 </h3>
               </div>
-              <span className="font-mono text-xs text-muted-foreground font-medium bg-background/60 px-2 py-0.5 rounded-md mt-1 inline-block">
-                {stockA.symbol}
-              </span>
+              <div className="flex items-center gap-1.5 mt-1">
+                <span className={`text-[10px] font-bold px-1.5 py-0.5 rounded font-mono ${
+                  stockA.market === "NG"
+                    ? "bg-emerald-500/15 text-emerald-700 dark:text-emerald-400 border border-emerald-500/30"
+                    : "bg-sky-500/15 text-sky-700 dark:text-sky-400 border border-sky-500/30"
+                }`}>
+                  {stockA.market === "NG" ? "NGX" : "US"}
+                </span>
+                <span className="font-mono text-xs text-muted-foreground font-medium bg-background/60 px-2 py-0.5 rounded-md inline-block">
+                  {stockA.symbol}
+                </span>
+              </div>
             </div>
 
-            {/* Current Price */}
+            {/* Current Price / Currency note */}
             <div className="text-right">
-              <div className="text-xl sm:text-2xl font-bold text-foreground font-sans tabular-nums">
-                ${stockA.currentPrice.toFixed(2)}
-              </div>
-              <div className="text-xs text-muted-foreground font-medium">
-                {stockA.marketStatus === "open" ? "Market open" : "Last closing price"}
-              </div>
+              {isCrossMarket ? (
+                <div className="space-y-0.5">
+                  <div className="text-xs font-semibold text-muted-foreground uppercase tracking-wider">
+                    Currency: {stockA.currency || "USD"}
+                  </div>
+                  <div className="text-[11px] text-muted-foreground italic">
+                    Compare % growth
+                  </div>
+                </div>
+              ) : (
+                <>
+                  <div className="text-xl sm:text-2xl font-bold text-foreground font-sans tabular-nums">
+                    {stockA.market === "NG"
+                      ? `₦${stockA.currentPrice.toLocaleString("en-NG", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
+                      : `$${stockA.currentPrice.toFixed(2)}`}
+                  </div>
+                  <div className="text-xs text-muted-foreground font-medium">
+                    {stockA.marketStatus === "open" ? "Market open" : "Last closing price"}
+                  </div>
+                </>
+              )}
             </div>
           </div>
 
@@ -305,6 +406,50 @@ export function StockCompareCard({
                 <span className="text-muted-foreground">--</span>
               )}
             </div>
+
+            {/* 1-Month Change (if available) */}
+            {stockA.change1mPercent !== null && stockA.change1mPercent !== undefined && (
+              <div className="flex items-center justify-between">
+                <span className="text-muted-foreground">1-Month Change:</span>
+                <span
+                  className={`font-semibold font-sans tabular-nums ${
+                    stockA.change1mPercent >= 0
+                      ? "text-emerald-600 dark:text-emerald-400"
+                      : "text-rose-600 dark:text-rose-400"
+                  }`}
+                >
+                  {stockA.change1mPercent >= 0 ? "+" : ""}
+                  {stockA.change1mPercent}%
+                </span>
+              </div>
+            )}
+
+            {/* Year-to-Date Change (if available) */}
+            {stockA.changeYtdPercent !== null && stockA.changeYtdPercent !== undefined && (
+              <div className="flex items-center justify-between">
+                <span className="text-muted-foreground">Year-to-Date:</span>
+                <span
+                  className={`font-semibold font-sans tabular-nums ${
+                    stockA.changeYtdPercent >= 0
+                      ? "text-emerald-600 dark:text-emerald-400"
+                      : "text-rose-600 dark:text-rose-400"
+                  }`}
+                >
+                  {stockA.changeYtdPercent >= 0 ? "+" : ""}
+                  {stockA.changeYtdPercent}%
+                </span>
+              </div>
+            )}
+
+            {/* Sector */}
+            {stockA.sector && (
+              <div className="flex items-center justify-between">
+                <span className="text-muted-foreground">Sector:</span>
+                <span className="font-semibold text-foreground text-right font-sans truncate max-w-[170px]">
+                  {stockA.sector}
+                </span>
+              </div>
+            )}
 
             {/* Company Size */}
             <div className="flex items-center justify-between">
@@ -374,19 +519,43 @@ export function StockCompareCard({
                   {stockB.companyName}
                 </h3>
               </div>
-              <span className="font-mono text-xs text-muted-foreground font-medium bg-background/60 px-2 py-0.5 rounded-md mt-1 inline-block">
-                {stockB.symbol}
-              </span>
+              <div className="flex items-center gap-1.5 mt-1">
+                <span className={`text-[10px] font-bold px-1.5 py-0.5 rounded font-mono ${
+                  stockB.market === "NG"
+                    ? "bg-emerald-500/15 text-emerald-700 dark:text-emerald-400 border border-emerald-500/30"
+                    : "bg-sky-500/15 text-sky-700 dark:text-sky-400 border border-sky-500/30"
+                }`}>
+                  {stockB.market === "NG" ? "NGX" : "US"}
+                </span>
+                <span className="font-mono text-xs text-muted-foreground font-medium bg-background/60 px-2 py-0.5 rounded-md inline-block">
+                  {stockB.symbol}
+                </span>
+              </div>
             </div>
 
-            {/* Current Price */}
+            {/* Current Price / Currency note */}
             <div className="text-right">
-              <div className="text-xl sm:text-2xl font-bold text-foreground font-sans tabular-nums">
-                ${stockB.currentPrice.toFixed(2)}
-              </div>
-              <div className="text-xs text-muted-foreground font-medium">
-                {stockB.marketStatus === "open" ? "Market open" : "Last closing price"}
-              </div>
+              {isCrossMarket ? (
+                <div className="space-y-0.5">
+                  <div className="text-xs font-semibold text-muted-foreground uppercase tracking-wider">
+                    Currency: {stockB.currency || "USD"}
+                  </div>
+                  <div className="text-[11px] text-muted-foreground italic">
+                    Compare % growth
+                  </div>
+                </div>
+              ) : (
+                <>
+                  <div className="text-xl sm:text-2xl font-bold text-foreground font-sans tabular-nums">
+                    {stockB.market === "NG"
+                      ? `₦${stockB.currentPrice.toLocaleString("en-NG", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
+                      : `$${stockB.currentPrice.toFixed(2)}`}
+                  </div>
+                  <div className="text-xs text-muted-foreground font-medium">
+                    {stockB.marketStatus === "open" ? "Market open" : "Last closing price"}
+                  </div>
+                </>
+              )}
             </div>
           </div>
 
@@ -415,6 +584,50 @@ export function StockCompareCard({
                 <span className="text-muted-foreground">--</span>
               )}
             </div>
+
+            {/* 1-Month Change (if available) */}
+            {stockB.change1mPercent !== null && stockB.change1mPercent !== undefined && (
+              <div className="flex items-center justify-between">
+                <span className="text-muted-foreground">1-Month Change:</span>
+                <span
+                  className={`font-semibold font-sans tabular-nums ${
+                    stockB.change1mPercent >= 0
+                      ? "text-emerald-600 dark:text-emerald-400"
+                      : "text-rose-600 dark:text-rose-400"
+                  }`}
+                >
+                  {stockB.change1mPercent >= 0 ? "+" : ""}
+                  {stockB.change1mPercent}%
+                </span>
+              </div>
+            )}
+
+            {/* Year-to-Date Change (if available) */}
+            {stockB.changeYtdPercent !== null && stockB.changeYtdPercent !== undefined && (
+              <div className="flex items-center justify-between">
+                <span className="text-muted-foreground">Year-to-Date:</span>
+                <span
+                  className={`font-semibold font-sans tabular-nums ${
+                    stockB.changeYtdPercent >= 0
+                      ? "text-emerald-600 dark:text-emerald-400"
+                      : "text-rose-600 dark:text-rose-400"
+                  }`}
+                >
+                  {stockB.changeYtdPercent >= 0 ? "+" : ""}
+                  {stockB.changeYtdPercent}%
+                </span>
+              </div>
+            )}
+
+            {/* Sector */}
+            {stockB.sector && (
+              <div className="flex items-center justify-between">
+                <span className="text-muted-foreground">Sector:</span>
+                <span className="font-semibold text-foreground text-right font-sans truncate max-w-[170px]">
+                  {stockB.sector}
+                </span>
+              </div>
+            )}
 
             {/* Company Size */}
             <div className="flex items-center justify-between">
@@ -482,7 +695,58 @@ export function StockCompareCard({
         symbolB={stockB.symbol}
         nameB={stockB.companyName}
         normalizedData={normalized}
+        isCrossMarket={isCrossMarket}
+        isNg={isAnyNg}
       />
+
+      {/* Quick Answers (Side-by-side or difference computed in code with zero Gemini calls) */}
+      <div className="rounded-2xl border border-border/80 bg-card p-5 sm:p-6 space-y-4">
+        <div className="flex items-center justify-between gap-2 border-b border-border/60 pb-3">
+          <div className="flex items-center gap-2">
+            <div className="flex size-7 items-center justify-center rounded-full bg-primary/10 text-primary">
+              <HelpCircle className="size-4" />
+            </div>
+            <h3 className="text-base sm:text-lg font-bold text-foreground">
+              Quick Answers
+            </h3>
+          </div>
+          <Badge variant="outline" className="text-xs text-muted-foreground font-mono">
+            Code-Calculated
+          </Badge>
+        </div>
+
+        <div className="grid grid-cols-1 gap-3 text-sm">
+          {/* Question 1: Dividends */}
+          <div className="rounded-xl border border-border/60 bg-muted/20 p-3.5 space-y-1">
+            <div className="font-semibold text-foreground">
+              Which one pays more cash dividends?
+            </div>
+            <p className="text-muted-foreground leading-relaxed">
+              {getDividendAnswer(stockA, stockB)}
+            </p>
+          </div>
+
+          {/* Question 2: Growth past year */}
+          <div className="rounded-xl border border-border/60 bg-muted/20 p-3.5 space-y-1">
+            <div className="font-semibold text-foreground">
+              Which has grown more over the past year?
+            </div>
+            <p className="text-muted-foreground leading-relaxed">
+              {getGrowthAnswer(stockA, stockB)}
+            </p>
+          </div>
+
+          {/* Question 3: Ups and Downs */}
+          <div className="rounded-xl border border-border/60 bg-muted/20 p-3.5 space-y-1">
+            <div className="font-semibold text-foreground">
+              Which has bigger ups and downs?
+            </div>
+            <p className="text-muted-foreground leading-relaxed">
+              {getVolatilityAnswer(stockA, stockB)}
+            </p>
+          </div>
+        </div>
+      </div>
 
       {/* Plain-Language AI Explanation or Code-Built Quick Comparison */}
       <div className="rounded-2xl border border-border/80 bg-muted/20 p-5 sm:p-6 space-y-4">
@@ -563,6 +827,16 @@ export function StockCompareCard({
         <p className="font-semibold text-muted-foreground">
           Past performance does not predict the future.
         </p>
+        {isCrossMarket && (
+          <p>
+            Currencies differ and exchange-rate changes are not included.
+          </p>
+        )}
+        {isAnyNg && (
+          <p>
+            Prices come from the free data plan. Days without a price change may be missing.
+          </p>
+        )}
         <p>
           Historical returns and normalized charts show what happened under past market conditions, not future results. No statement is buy or sell advice.
         </p>

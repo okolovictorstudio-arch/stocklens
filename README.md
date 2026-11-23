@@ -28,7 +28,16 @@ StockLens supports both **US Equities** (NYSE, NASDAQ) and the **Nigerian Exchan
   - Code-computed Quick Summary fallback for both US and NG when Gemini is busy or daily limits are reached.
   - Transparent "Data used" verification drawer displaying exact numbers sent to the AI.
   - Code-computed quick questions with zero Gemini calls and no buy/sell verdicts.
-  - Market-aware investment question ("What if I'd invested ₦100,000 earlier?") with friendly "coming soon" cards for NG historical simulation and stock comparison (arriving in Step D).
+- **Historical Investment Simulation ("What if I'd invested earlier?")**:
+  - **US Stocks**: 1-year, 3-year, and 5-year historical simulations comparing lump sum upfront vs monthly dollar-cost averaging (DCA), maximum drawdown, and recovery timeline. Default $100 with quick picks ($50, $100, $500, $1,000).
+  - **Nigerian Stocks (NGX)**: 1-year and 2-year periods using stored iTick closes under the strict step-series rule (last known close on or before each date, never the next bar). Default ₦100,000 with quick picks (₦50,000, ₦100,000, ₦500,000, ₦1,000,000). Numbers calculated purely in code and render immediately even if AI fails.
+  - Transparent disclosures: "Based on share price only. Dividends are not included", "Monthly buying put in more money over time, so compare the percentages, not the amounts", and "Prices come from the free data plan. Days without a price change may be missing."
+- **Side-by-Side Stock Comparison & Normalised Growth Charts**:
+  - **NG with NG**: Compare Nigerian stocks over 1Y and 2Y with side-by-side metrics (price in ₦, 1-month, YTD, and 52-week changes, company size, sector, price position in year, ups and downs) and an overlaid normalized 100-baseline performance chart.
+  - **US with US**: Compare US stocks across 1Y, 3Y, and 5Y with side-by-side metrics and normalized performance charts.
+  - **Cross-Market (US vs NG)**: Overlaid normalized growth chart across overlapping timeframes with currency-specific nominal prices hidden and explicit disclosure: "Currencies differ and exchange-rate changes are not included."
+  - **Quick Answers for Comparison**: Pure code-calculated answers with zero Gemini calls and no winner verdicts: "Which one pays more cash dividends?", "Which has grown more over the past year?", and "Which has bigger ups and downs?".
+  - 24-hour persistent caching in `api_cache` for both investment simulations and comparison narratives.
 
 ---
 

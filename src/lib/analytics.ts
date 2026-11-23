@@ -480,8 +480,8 @@ export interface DrawdownRecoveryInfo {
 }
 
 export interface InvestmentScenario {
-  periodKey: "1Y" | "3Y" | "5Y";
-  periodLabel: "1 year ago" | "3 years ago" | "5 years ago";
+  periodKey: "1Y" | "2Y" | "3Y" | "5Y";
+  periodLabel: "1 year ago" | "2 years ago" | "3 years ago" | "5 years ago";
   years: number;
   isAvailable: boolean;
   unavailableReason?: string;
@@ -489,7 +489,7 @@ export interface InvestmentScenario {
   startPrice: number;
   currentPrice: number;
 
-  // Lump sum ($X invested once on start date)
+  // Lump sum ($X or ₦X invested once on start date)
   lumpSum: {
     investedAmount: number;
     sharesBought: number;
@@ -498,7 +498,7 @@ export interface InvestmentScenario {
     returnPct: number;
   };
 
-  // Fixed monthly investment ($X deposited each month over the period)
+  // Fixed monthly investment ($X or ₦X deposited each month over the period)
   monthlyDca: {
     monthlyDeposit: number;
     totalMonths: number;
@@ -520,8 +520,12 @@ export interface InvestedEarlierAnalysis {
   dataHistoryYears: number;
   hasFullFiveYears: boolean;
   historyNotice?: string;
+  market?: Market;
+  currency?: "USD" | "NGN";
+  notes?: string[];
   scenarios: {
     "1Y": InvestmentScenario;
+    "2Y"?: InvestmentScenario;
     "3Y": InvestmentScenario;
     "5Y": InvestmentScenario;
   };
@@ -758,16 +762,150 @@ export function computeScenario(
 }
 
 /**
- * Complete "What if I'd invested earlier?" calculation for 1, 3, and 5 years.
+ * Finds the last known candle on or immediately before target timestamp.
+ * Strictly adheres to the step-series rule: never returns the next bar.
+ */
+export function findLastCloseOnOrBefore(
+  candles: CandleDataPoint[],
+  targetSec: number
+): CandleDataPoint | null {
+  if (!candles || candles.length === 0) return null;
+  let last: CandleDataPoint | null = null;
+  for (const c of candles) {
+    const sec = toUnixSec(c.time);
+    if (sec <= targetSec) {
+      last = c;
+    } else {
+      break;
+    }
+  }
+  return last;
+}
+
+/**
+ * Computes a Nigerian equity scenario (1 or 2 years) following strict step-series rules:
+ * - Start price: last known close on or before target date, never next bar.
+ * - Lump sum: amount / startPrice, valueToday = shares * currentPrice.
+ * - Monthly DCA: same amount deposited on each monthly date, each using last known close on or before.
+ * - Drawdown & recovery from the closes.
+ */
+export function computeNgxScenario(
+  candles: CandleDataPoint[],
+  years: 1 | 2,
+  amount: number,
+  currentPrice: number,
+  refDate: Date
+): InvestmentScenario {
+  const periodKey = `${years}Y` as const;
+  const periodLabel = years === 1 ? ("1 year ago" as const) : ("2 years ago" as const);
+
+  const targetDate = new Date(refDate);
+  targetDate.setFullYear(refDate.getFullYear() - years);
+  const targetSec = Math.floor(targetDate.getTime() / 1000);
+
+  const earliestCandle = candles[0];
+  const earliestSec = earliestCandle ? toUnixSec(earliestCandle.time) : 0;
+
+  // Step-series rule: LAST KNOWN CLOSE ON OR BEFORE targetSec
+  const startCandle = findLastCloseOnOrBefore(candles, targetSec);
+
+  if (!startCandle) {
+    const earliestDateStr = earliestCandle
+      ? new Date(earliestSec * 1000).toISOString().split("T")[0]
+      : "unknown";
+    return {
+      periodKey,
+      periodLabel,
+      years,
+      isAvailable: false,
+      unavailableReason: `Only has trading records back to ${earliestDateStr}.`,
+      startDate: targetDate.toISOString().split("T")[0],
+      startPrice: currentPrice,
+      currentPrice,
+      lumpSum: { investedAmount: amount, sharesBought: 0, valueToday: amount, totalProfit: 0, returnPct: 0 },
+      monthlyDca: { monthlyDeposit: amount, totalMonths: 0, totalInvested: 0, sharesBought: 0, valueToday: 0, totalProfit: 0, returnPct: 0 },
+      drawdown: { maxDropPct: 0, peakPrice: currentPrice, peakDate: "N/A", troughPrice: currentPrice, troughDate: "N/A", isRecovered: true, recoveryDays: 0, recoveryExplanation: "Data not available." },
+    };
+  }
+
+  const startPrice = startCandle.close;
+  const startDateStr = new Date(toUnixSec(startCandle.time) * 1000).toISOString().split("T")[0];
+
+  // 1. Lump sum
+  const lumpShares = startPrice > 0 ? amount / startPrice : 0;
+  const lumpValueToday = Math.round(lumpShares * currentPrice * 100) / 100;
+  const lumpProfit = Math.round((lumpValueToday - amount) * 100) / 100;
+  const lumpReturnPct = amount > 0 ? Math.round(((lumpValueToday - amount) / amount) * 1000) / 10 : 0;
+
+  // 2. Monthly DCA
+  const totalMonths = years * 12;
+  let totalDcaShares = 0;
+  let monthsContributed = 0;
+
+  for (let m = 0; m < totalMonths; m++) {
+    const mDate = new Date(targetDate);
+    mDate.setMonth(targetDate.getMonth() + m);
+    const mSec = Math.floor(mDate.getTime() / 1000);
+    const monthCandle = findLastCloseOnOrBefore(candles, mSec);
+    if (monthCandle && monthCandle.close > 0 && toUnixSec(monthCandle.time) <= Math.floor(refDate.getTime() / 1000)) {
+      totalDcaShares += amount / monthCandle.close;
+      monthsContributed++;
+    }
+  }
+
+  const dcaInvested = amount * monthsContributed;
+  const dcaValueToday = Math.round(totalDcaShares * currentPrice * 100) / 100;
+  const dcaProfit = Math.round((dcaValueToday - dcaInvested) * 100) / 100;
+  const dcaReturnPct = dcaInvested > 0 ? Math.round(((dcaValueToday - dcaInvested) / dcaInvested) * 1000) / 10 : 0;
+
+  // 3. Drawdown in this period
+  const periodCandles = candles.filter((c) => toUnixSec(c.time) >= toUnixSec(startCandle.time));
+  const drawdown = calculateDrawdownAndRecovery(periodCandles, currentPrice);
+
+  return {
+    periodKey,
+    periodLabel,
+    years,
+    isAvailable: true,
+    startDate: startDateStr,
+    startPrice,
+    currentPrice,
+    lumpSum: {
+      investedAmount: amount,
+      sharesBought: Math.round(lumpShares * 1000) / 1000,
+      valueToday: lumpValueToday,
+      totalProfit: lumpProfit,
+      returnPct: lumpReturnPct,
+    },
+    monthlyDca: {
+      monthlyDeposit: amount,
+      totalMonths: monthsContributed,
+      totalInvested: dcaInvested,
+      sharesBought: Math.round(totalDcaShares * 1000) / 1000,
+      valueToday: dcaValueToday,
+      totalProfit: dcaProfit,
+      returnPct: dcaReturnPct,
+    },
+    drawdown,
+  };
+}
+
+/**
+ * Complete "What if I'd invested earlier?" calculation for 1, 3, and 5 years (US)
+ * or 1 and 2 years (NG).
  */
 export function calculateInvestedEarlier(
   candles: CandleDataPoint[],
   amount: number = 100,
   currentPrice: number,
-  symbol: string = ""
+  symbol: string = "",
+  market: Market = "US"
 ): InvestedEarlierAnalysis {
-  const safeAmount = Math.max(1, isNaN(amount) ? 100 : amount);
-  const safePrice = currentPrice > 0 ? currentPrice : candles.length > 0 ? candles[candles.length - 1].close : 100;
+  const isNg = market === "NG";
+  const defaultAmount = isNg ? 100000 : 100;
+  const safeAmount = Math.max(1, isNaN(amount) ? defaultAmount : amount);
+  const safePrice =
+    currentPrice > 0 ? currentPrice : candles.length > 0 ? candles[candles.length - 1].close : (isNg ? 1000 : 100);
 
   if (!candles || candles.length === 0) {
     return {
@@ -776,9 +914,16 @@ export function calculateInvestedEarlier(
       currentPrice: safePrice,
       dataHistoryYears: 0,
       hasFullFiveYears: false,
-      historyNotice: "No historical candle data is currently available.",
+      market,
+      currency: isNg ? "NGN" : "USD",
+      historyNotice: isNg
+        ? "Historical price data is loading or not yet available for this Nigerian stock."
+        : "No historical candle data is currently available.",
       scenarios: {
-        "1Y": computeScenario([], 1, safeAmount, safePrice, new Date()),
+        "1Y": isNg
+          ? computeNgxScenario([], 1, safeAmount, safePrice, new Date())
+          : computeScenario([], 1, safeAmount, safePrice, new Date()),
+        "2Y": isNg ? computeNgxScenario([], 2, safeAmount, safePrice, new Date()) : undefined,
         "3Y": computeScenario([], 3, safeAmount, safePrice, new Date()),
         "5Y": computeScenario([], 5, safeAmount, safePrice, new Date()),
       },
@@ -794,8 +939,64 @@ export function calculateInvestedEarlier(
 
   const spanDays = Math.round((latestSec - earliestSec) / 86400);
   const dataHistoryYears = Math.round((spanDays / 365.25) * 10) / 10;
-  const hasFullFiveYears = dataHistoryYears >= 4.8;
 
+  if (isNg) {
+    const hasFullTwoYears = dataHistoryYears >= 1.8;
+    const historyNotice = hasFullTwoYears
+      ? undefined
+      : `This stock has about ${dataHistoryYears} years of public market records in our database. Scenarios beyond its recorded history are marked unavailable.`;
+
+    const notes = [
+      "Based on share price only. Dividends are not included.",
+      "Monthly buying put in more money over time, so compare the percentages, not the amounts.",
+      "Past performance does not predict the future.",
+      "Prices come from the free data plan. Days without a price change may be missing.",
+    ];
+
+    return {
+      symbol,
+      amount: safeAmount,
+      currentPrice: safePrice,
+      dataHistoryYears,
+      hasFullFiveYears: false,
+      market: "NG",
+      currency: "NGN",
+      historyNotice,
+      notes,
+      scenarios: {
+        "1Y": computeNgxScenario(candles, 1, safeAmount, safePrice, refDate),
+        "2Y": computeNgxScenario(candles, 2, safeAmount, safePrice, refDate),
+        "3Y": {
+          periodKey: "3Y",
+          periodLabel: "3 years ago",
+          years: 3,
+          isAvailable: false,
+          unavailableReason: "Price history for Nigerian stocks covers up to two years on the free plan.",
+          startDate: "",
+          startPrice: safePrice,
+          currentPrice: safePrice,
+          lumpSum: { investedAmount: safeAmount, sharesBought: 0, valueToday: safeAmount, totalProfit: 0, returnPct: 0 },
+          monthlyDca: { monthlyDeposit: safeAmount, totalMonths: 0, totalInvested: 0, sharesBought: 0, valueToday: 0, totalProfit: 0, returnPct: 0 },
+          drawdown: { maxDropPct: 0, peakPrice: safePrice, peakDate: "N/A", troughPrice: safePrice, troughDate: "N/A", isRecovered: true, recoveryDays: 0, recoveryExplanation: "Data not available." },
+        },
+        "5Y": {
+          periodKey: "5Y",
+          periodLabel: "5 years ago",
+          years: 5,
+          isAvailable: false,
+          unavailableReason: "Price history for Nigerian stocks covers up to two years on the free plan.",
+          startDate: "",
+          startPrice: safePrice,
+          currentPrice: safePrice,
+          lumpSum: { investedAmount: safeAmount, sharesBought: 0, valueToday: safeAmount, totalProfit: 0, returnPct: 0 },
+          monthlyDca: { monthlyDeposit: safeAmount, totalMonths: 0, totalInvested: 0, sharesBought: 0, valueToday: 0, totalProfit: 0, returnPct: 0 },
+          drawdown: { maxDropPct: 0, peakPrice: safePrice, peakDate: "N/A", troughPrice: safePrice, troughDate: "N/A", isRecovered: true, recoveryDays: 0, recoveryExplanation: "Data not available." },
+        },
+      },
+    };
+  }
+
+  const hasFullFiveYears = dataHistoryYears >= 4.8;
   let historyNotice: string | undefined = undefined;
   if (!hasFullFiveYears) {
     historyNotice = `This stock has about ${dataHistoryYears} years of public market records. Scenarios beyond its IPO date are marked unavailable.`;
@@ -808,6 +1009,8 @@ export function calculateInvestedEarlier(
     dataHistoryYears,
     hasFullFiveYears,
     historyNotice,
+    market: "US",
+    currency: "USD",
     scenarios: {
       "1Y": computeScenario(candles, 1, safeAmount, safePrice, refDate),
       "3Y": computeScenario(candles, 3, safeAmount, safePrice, refDate),
@@ -1364,6 +1567,13 @@ export interface StockCompareMetrics {
   positionPct: number | null;
   week52Low: number | null;
   week52High: number | null;
+  // Step D additions
+  market?: Market;
+  currency?: "USD" | "NGN";
+  sector?: string;
+  change1mPercent?: number | null;
+  changeYtdPercent?: number | null;
+  change52wPercent?: number | null;
 }
 
 export interface NormalizedDataPoint {
@@ -1375,7 +1585,7 @@ export interface NormalizedDataPoint {
 }
 
 export interface NormalizedComparisonResult {
-  range: "1Y" | "3Y" | "5Y";
+  range: "1Y" | "2Y" | "3Y" | "5Y";
   data: NormalizedDataPoint[];
   startPriceA: number;
   startPriceB: number;
@@ -1386,6 +1596,7 @@ export interface NormalizedComparisonResult {
   overlappingYears: number;
   isTruncated: boolean;
   truncationNotice?: string;
+  isCrossMarket?: boolean;
 }
 
 export interface CompareSummaryOutput {
@@ -1425,17 +1636,19 @@ function toDateKey(time: string | number): string {
 }
 
 /**
- * Computes normalized 100-base comparison of two stock candle series over 1Y, 3Y, or 5Y.
+ * Computes normalized 100-base comparison of two stock candle series over 1Y, 2Y, 3Y, or 5Y.
+ * Uses the step-series rule: on each common date, uses the last known close on or before that date.
  * If trading histories differ, restricts to the overlapping period and flags truncation.
  */
 export function computeNormalizedComparison(
   candlesA: CandleDataPoint[],
   candlesB: CandleDataPoint[],
-  range: "1Y" | "3Y" | "5Y",
+  range: "1Y" | "2Y" | "3Y" | "5Y",
   nameA: string,
-  nameB: string
+  nameB: string,
+  isCrossMarket: boolean = false
 ): NormalizedComparisonResult {
-  const targetYears = range === "1Y" ? 1 : range === "3Y" ? 3 : 5;
+  const targetYears = range === "1Y" ? 1 : range === "2Y" ? 2 : range === "3Y" ? 3 : 5;
   const nowSec = Math.floor(Date.now() / 1000);
   const targetStartSec = nowSec - Math.round(targetYears * 365.25 * 86400);
 
@@ -1451,6 +1664,7 @@ export function computeNormalizedComparison(
       endDate: new Date().toISOString().slice(0, 10),
       overlappingYears: 0,
       isTruncated: false,
+      isCrossMarket,
     };
   }
 
@@ -1463,50 +1677,22 @@ export function computeNormalizedComparison(
   const effectiveStartSec = Math.max(targetStartSec, earliestMutualSec);
   const isTruncated = effectiveStartSec > targetStartSec + 14 * 86400; // >2 weeks difference
 
-  // Build lookup map for Stock B by YYYY-MM-DD
-  const mapB = new Map<string, CandleDataPoint>();
+  // Gather all unique date keys across both series that are >= effectiveStartSec
+  const dateSet = new Set<string>();
+  for (const c of candlesA) {
+    if (toUnixSec(c.time) >= effectiveStartSec) {
+      dateSet.add(toDateKey(c.time));
+    }
+  }
   for (const c of candlesB) {
-    mapB.set(toDateKey(c.time), c);
-  }
-
-  // Filter Stock A candles to those >= effectiveStartSec and find matching B candles
-  const aligned: Array<{
-    time: string;
-    closeA: number;
-    closeB: number;
-  }> = [];
-
-  for (const cA of candlesA) {
-    const sec = toUnixSec(cA.time);
-    if (sec < effectiveStartSec) continue;
-
-    const dateKey = toDateKey(cA.time);
-    const cB = mapB.get(dateKey);
-    if (cB) {
-      aligned.push({
-        time: dateKey,
-        closeA: cA.close,
-        closeB: cB.close,
-      });
+    if (toUnixSec(c.time) >= effectiveStartSec) {
+      dateSet.add(toDateKey(c.time));
     }
   }
 
-  if (aligned.length < 2) {
-    // If exact daily alignment failed due to timestamp divergence, align by relative index
-    const filteredA = candlesA.filter((c) => toUnixSec(c.time) >= effectiveStartSec);
-    const filteredB = candlesB.filter((c) => toUnixSec(c.time) >= effectiveStartSec);
-    const minLen = Math.min(filteredA.length, filteredB.length);
+  const sortedDates = Array.from(dateSet).sort();
 
-    for (let i = 0; i < minLen; i++) {
-      aligned.push({
-        time: toDateKey(filteredA[i].time),
-        closeA: filteredA[i].close,
-        closeB: filteredB[i].close,
-      });
-    }
-  }
-
-  if (!aligned.length) {
+  if (sortedDates.length < 2) {
     return {
       range,
       data: [],
@@ -1518,11 +1704,57 @@ export function computeNormalizedComparison(
       endDate: new Date().toISOString().slice(0, 10),
       overlappingYears: 0,
       isTruncated,
+      isCrossMarket,
     };
   }
 
-  const startPriceA = aligned[0].closeA;
-  const startPriceB = aligned[0].closeB;
+  // First common date
+  const firstDate = sortedDates[0];
+  const firstDateSec = Math.floor(new Date(`${firstDate}T23:59:59Z`).getTime() / 1000);
+
+  // Step-series rule: LAST KNOWN CLOSE ON OR BEFORE that date
+  const startCandleA = findLastCloseOnOrBefore(candlesA, firstDateSec) || candlesA[0];
+  const startCandleB = findLastCloseOnOrBefore(candlesB, firstDateSec) || candlesB[0];
+
+  const startPriceA = startCandleA.close;
+  const startPriceB = startCandleB.close;
+
+  if (startPriceA <= 0 || startPriceB <= 0) {
+    return {
+      range,
+      data: [],
+      startPriceA: 0,
+      startPriceB: 0,
+      currentReturnA: 0,
+      currentReturnB: 0,
+      startDate: firstDate,
+      endDate: sortedDates[sortedDates.length - 1],
+      overlappingYears: 0,
+      isTruncated,
+      isCrossMarket,
+    };
+  }
+
+  const aligned: Array<{
+    time: string;
+    closeA: number;
+    closeB: number;
+  }> = [];
+
+  for (const d of sortedDates) {
+    const dSec = Math.floor(new Date(`${d}T23:59:59Z`).getTime() / 1000);
+    const cA = findLastCloseOnOrBefore(candlesA, dSec);
+    const cB = findLastCloseOnOrBefore(candlesB, dSec);
+    const closeA = cA ? cA.close : startPriceA;
+    const closeB = cB ? cB.close : startPriceB;
+
+    aligned.push({
+      time: d,
+      closeA,
+      closeB,
+    });
+  }
+
   const lastPriceA = aligned[aligned.length - 1].closeA;
   const lastPriceB = aligned[aligned.length - 1].closeB;
 
@@ -1561,12 +1793,14 @@ export function computeNormalizedComparison(
     overlappingYears,
     isTruncated,
     truncationNotice,
+    isCrossMarket,
   };
 }
 
 /**
  * Builds a code-computed plain-language "Quick comparison" without any Gemini calls.
  * Focuses on trade-offs and profile differences. Never declares a winner.
+ * Accommodates US, NG, and cross-market comparisons.
  */
 export function buildQuickComparison(
   stockA: StockCompareMetrics,
@@ -1574,27 +1808,46 @@ export function buildQuickComparison(
 ): CompareSummaryOutput {
   const { companyName: nameA, symbol: symA } = stockA;
   const { companyName: nameB, symbol: symB } = stockB;
+  const isCrossMarket = stockA.market !== stockB.market;
 
   // 1. Summary sentences
   const sizeDiff =
     stockA.companySizeWords !== stockB.companySizeWords
       ? `${nameA} (${symA}) is valued as a ${stockA.companySizeWords.toLowerCase()}, while ${nameB} (${symB}) is a ${stockB.companySizeWords.toLowerCase()}.`
-      : `Both ${nameA} and ${nameB} operate as large, established companies in public markets.`;
+      : `Both ${nameA} and ${nameB} operate as established public companies.`;
 
   const returnDiff =
     stockA.return1Y !== null && stockB.return1Y !== null
       ? ` Over the past year, ${nameA} returned ${stockA.return1Y >= 0 ? "+" : ""}${stockA.return1Y}%, while ${nameB} returned ${stockB.return1Y >= 0 ? "+" : ""}${stockB.return1Y}%.`
       : "";
 
-  const summary = `${sizeDiff}${returnDiff} Each company presents distinct financial trade-offs depending on whether you seek cash payouts, lower volatility, or growth potential.`;
+  const crossNotice = isCrossMarket
+    ? " Currencies differ and exchange-rate changes are not included."
+    : "";
+
+  const summary = `${sizeDiff}${returnDiff}${crossNotice} Each company presents distinct financial trade-offs depending on whether you seek cash payouts, lower volatility, or business scale.`;
 
   // 2. Specific trade-offs
   const tradeOffs: string[] = [];
 
+  // Sector trade-off
+  if (stockA.sector && stockB.sector && stockA.sector !== stockB.sector) {
+    tradeOffs.push(
+      `Sector: ${nameA} operates in ${stockA.sector}, whereas ${nameB} operates in ${stockB.sector}.`
+    );
+  }
+
   // Dividend trade-off
   const paysA = (stockA.dividendYield || 0) > 0;
   const paysB = (stockB.dividendYield || 0) > 0;
-  if (paysA && !paysB) {
+  const hasDivInfoA = stockA.market !== "NG";
+  const hasDivInfoB = stockB.market !== "NG";
+
+  if (!hasDivInfoA || !hasDivInfoB) {
+    tradeOffs.push(
+      `Cash Dividends: Dividend yield data for Nigerian stocks is not available on the free data plan.`
+    );
+  } else if (paysA && !paysB) {
     tradeOffs.push(
       `Cash Dividends: ${nameA} pays a cash dividend (${stockA.dividendLabel}), while ${nameB} reinvests 100% of earnings back into expanding its operations.`
     );
@@ -1623,11 +1876,13 @@ export function buildQuickComparison(
   );
 
   // 3. Balanced Takeaway
-  const takeaway =
-    "Neither stock is universally 'better'—investors seeking income often favor dividend-paying assets, while those seeking capital appreciation look at reinvestment and business momentum.";
+  const takeaway = isCrossMarket
+    ? "Because these companies trade on different exchanges with distinct currencies, compare their relative percentage growth and volatility rather than nominal share prices."
+    : "Neither stock is universally 'better'—investors often weigh dividend cash flow against reinvestment and growth momentum.";
 
-  const disclaimer =
-    "Informational only. Not financial advice. Past performance does not predict the future.";
+  const disclaimer = isCrossMarket
+    ? "Informational only. Not financial advice. Currencies differ and exchange-rate changes are not included. Past performance does not predict the future."
+    : "Informational only. Not financial advice. Past performance does not predict the future.";
 
   return {
     summary,

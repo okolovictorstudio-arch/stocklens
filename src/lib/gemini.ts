@@ -13,6 +13,7 @@ import {
   StockCompareAISchema,
   type StockCompareAIResponse,
 } from "@/types/analysis";
+import type { Market } from "@/types/stock";
 import type { InvestmentScenario, StockCompareMetrics } from "@/lib/analytics";
 
 // Default model hierarchy: primary fast-flash, then fallback lite, then 3.8
@@ -718,8 +719,11 @@ export interface InvestedEarlierPromptData {
   amount: number;
   currentPrice: number;
   dataHistoryYears: number;
+  market?: Market;
+  currency?: "USD" | "NGN";
   scenarios: {
     "1Y": InvestmentScenario;
+    "2Y"?: InvestmentScenario;
     "3Y": InvestmentScenario;
     "5Y": InvestmentScenario;
   };
@@ -733,6 +737,8 @@ export async function generateInvestedEarlierAI(
   const apiKey = getApiKey();
   const deadline = deadlineTimestamp ?? Date.now() + 25000;
   const getRemainingMs = () => deadline - Date.now();
+  const isNg = data.market === "NG";
+  const currSym = isNg ? "₦" : "$";
 
   if (!apiKey) {
     if (isDemoOrDevAllowed()) {
@@ -749,12 +755,33 @@ export async function generateInvestedEarlierAI(
       return `${sc.periodLabel}: Not available (${sc.unavailableReason || "Company began trading more recently"})`;
     }
     return `
-${sc.periodLabel} (Started on ${sc.startDate} at $${sc.startPrice.toFixed(2)}):
-- Lump Sum: $${sc.lumpSum.investedAmount} grew to $${sc.lumpSum.valueToday.toFixed(2)} (${sc.lumpSum.returnPct >= 0 ? "+" : ""}${sc.lumpSum.returnPct}%).
-- Monthly Deposits: $${sc.monthlyDca.monthlyDeposit}/mo across ${sc.monthlyDca.totalMonths} months ($${sc.monthlyDca.totalInvested.toFixed(2)} total invested) grew to $${sc.monthlyDca.valueToday.toFixed(2)} (${sc.monthlyDca.returnPct >= 0 ? "+" : ""}${sc.monthlyDca.returnPct}%).
-- Worst Drop: Fell ${sc.drawdown.maxDropPct}% between ${sc.drawdown.peakDate} ($${sc.drawdown.peakPrice.toFixed(2)}) and ${sc.drawdown.troughDate} ($${sc.drawdown.troughPrice.toFixed(2)}). Recovery: ${sc.drawdown.recoveryExplanation}
+${sc.periodLabel} (Started on ${sc.startDate} at ${currSym}${sc.startPrice.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}):
+- Lump Sum: ${currSym}${sc.lumpSum.investedAmount.toLocaleString()} grew to ${currSym}${sc.lumpSum.valueToday.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })} (${sc.lumpSum.returnPct >= 0 ? "+" : ""}${sc.lumpSum.returnPct}%).
+- Monthly Deposits: ${currSym}${sc.monthlyDca.monthlyDeposit.toLocaleString()}/mo across ${sc.monthlyDca.totalMonths} months (${currSym}${sc.monthlyDca.totalInvested.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })} total invested) grew to ${currSym}${sc.monthlyDca.valueToday.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })} (${sc.monthlyDca.returnPct >= 0 ? "+" : ""}${sc.monthlyDca.returnPct}%).
+- Worst Drop: Fell ${sc.drawdown.maxDropPct}% between ${sc.drawdown.peakDate} (${currSym}${sc.drawdown.peakPrice.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}) and ${sc.drawdown.troughDate} (${currSym}${sc.drawdown.troughPrice.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}). Recovery: ${sc.drawdown.recoveryExplanation}
     `.trim();
   };
+
+  const scenarioDetails = isNg
+    ? `
+${formatScenario(data.scenarios["1Y"])}
+${data.scenarios["2Y"] ? formatScenario(data.scenarios["2Y"]) : ""}
+Note: 3-year and 5-year calculations are not available for Nigerian stocks on the free data plan (maximum history covers up to two years).
+`.trim()
+    : `
+${formatScenario(data.scenarios["1Y"])}
+${formatScenario(data.scenarios["3Y"])}
+${formatScenario(data.scenarios["5Y"])}
+`.trim();
+
+  const ngExtraRules = isNg
+    ? `
+- All monetary amounts are in Nigerian Naira (₦). Never use dollar signs ($).
+- Calculations are based strictly on share price changes; dividends are not included.
+- Prices come from the free data plan. Days without a price change may be missing from the historical feed.
+- Monthly buying puts in more money over time, so compare the percentages, not the amounts.
+`
+    : "";
 
   const prompt = `
 You are StockLens AI, explaining historical investment results for ${data.companyName} (${data.symbol}) to a normal person (smart 15-year-old).
@@ -763,17 +790,16 @@ Strictly ground your explanation in the numbers provided below.
 
 VERIFIED CALCULATED NUMBERS:
 - Symbol: ${data.symbol} (${data.companyName})
-- Current Price: $${data.currentPrice.toFixed(2)}
-- Base Amount Tested: $${data.amount}
+- Market: ${data.market || "US"}
+- Current Price: ${currSym}${data.currentPrice.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+- Base Amount Tested: ${currSym}${data.amount.toLocaleString()}
 - Public Trading History: about ${data.dataHistoryYears} years
 
 SCENARIO OUTCOMES:
-${formatScenario(data.scenarios["1Y"])}
-${formatScenario(data.scenarios["3Y"])}
-${formatScenario(data.scenarios["5Y"])}
+${scenarioDetails}
 
 RULES:
-1. Use ONLY the numbers provided above.
+1. Use ONLY the numbers provided above.${ngExtraRules}
 2. Avoid general claims or broad generalizations about investing strategies (do NOT say 'DCA is always better' or 'timing the market is impossible'). Only describe what happened with these exact numbers over these specific timeframes.
 3. Compare lump sum vs fixed monthly in plain terms without declaring a "winner". Note that lump sum puts all money to work on Day 1, while monthly deposits spread purchases over time.
 4. Highlight the biggest drop and how long it took to recover.
@@ -888,6 +914,19 @@ function parseAndValidateInvestedEarlier(text: string): { success: true; data: I
 }
 
 function generateSampleInvestedEarlierAI(data: InvestedEarlierPromptData): InvestedEarlierAIResponse {
+  if (data.market === "NG") {
+    const sc1 = data.scenarios["1Y"];
+    const sc2 = data.scenarios["2Y"] && data.scenarios["2Y"].isAvailable ? data.scenarios["2Y"] : sc1;
+    const formattedAmt = `₦${data.amount.toLocaleString()}`;
+
+    return {
+      summary: `If you had put ${formattedAmt} into ${data.companyName} 1 year ago, it would be worth about ₦${sc1.lumpSum.valueToday.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })} today (${sc1.lumpSum.returnPct >= 0 ? "+" : ""}${sc1.lumpSum.returnPct}%). Over ${sc2.years} year${sc2.years > 1 ? "s" : ""}, that same initial ${formattedAmt} would be worth about ₦${sc2.lumpSum.valueToday.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })} based on share price only.`,
+      lumpVsMonthlyLesson: `Putting in a lump sum of ${formattedAmt} upfront put all money to work on Day 1, while putting in ${formattedAmt} every month spread your purchases across ${sc2.monthlyDca.totalMonths} months (totaling ₦${sc2.monthlyDca.totalInvested.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })} invested). Monthly buying put in more money over time, so compare the percentages, not the amounts.`,
+      drawdownLesson: `Investing is rarely a straight line up. Over the past ${sc2.years} year${sc2.years > 1 ? "s" : ""}, the biggest drop was around ${sc2.drawdown.maxDropPct}%. ${sc2.drawdown.recoveryExplanation}`,
+      disclaimer: "Past performance does not predict the future. Based on share price only. Dividends are not included. Informational only. Not financial advice.",
+    };
+  }
+
   const sc1 = data.scenarios["1Y"];
   const sc5 = data.scenarios["5Y"].isAvailable ? data.scenarios["5Y"] : data.scenarios["3Y"].isAvailable ? data.scenarios["3Y"] : sc1;
 
@@ -928,39 +967,66 @@ export async function generateStockComparisonAI(
   let hasRateLimit = false;
   let attemptCounter = 0;
 
+  const isCrossMarket = stockA.market !== stockB.market;
+  const isNgA = stockA.market === "NG";
+  const isNgB = stockB.market === "NG";
+
+  const contextNotes: string[] = [];
+  if (isCrossMarket) {
+    contextNotes.push(
+      "- CROSS-MARKET NOTICE: These two companies trade on different exchanges with different currencies (US Dollar and Nigerian Naira). Currencies differ and exchange-rate changes are not included. DO NOT compare raw share prices or currency amounts. Compare only percentage returns, business scale, volatility, and sector characteristics."
+    );
+  }
+  if (isNgA || isNgB) {
+    contextNotes.push(
+      "- NIGERIAN MARKET NOTICE: Dividend yield and profit data are not available for Nigerian stocks on the free data plan. Prices come from the free data plan; days without a price change may be omitted from price history."
+    );
+  }
+
   const prompt = `
 You are a calm, objective financial educator writing for regular people (like a smart 15-year-old).
 Explain the main differences and practical trade-offs between these two companies.
 
 COMPANY A: ${stockA.companyName} (${stockA.symbol})
+- Market: ${stockA.market || "US"} (${stockA.currency || "USD"})
 - Valuation / Size: ${stockA.companySizeWords}
+- Sector: ${stockA.sector || "General"}
 - 1-Year Price Return: ${stockA.return1Y !== null ? `${stockA.return1Y}%` : "Not enough 1Y data"}
 - Cash Dividends: ${stockA.dividendLabel}
 - Volatility / Ups & Downs: ${stockA.upsAndDownsLabel}
 - Yearly Price Position: ${stockA.pricePositionLabel}
 
 COMPANY B: ${stockB.companyName} (${stockB.symbol})
+- Market: ${stockB.market || "US"} (${stockB.currency || "USD"})
 - Valuation / Size: ${stockB.companySizeWords}
+- Sector: ${stockB.sector || "General"}
 - 1-Year Price Return: ${stockB.return1Y !== null ? `${stockB.return1Y}%` : "Not enough 1Y data"}
 - Cash Dividends: ${stockB.dividendLabel}
 - Volatility / Ups & Downs: ${stockB.upsAndDownsLabel}
 - Yearly Price Position: ${stockB.pricePositionLabel}
 
+${contextNotes.join("\n")}
+
 STRICT PLAIN-LANGUAGE AND COMPARISON RULES:
-1. DO NOT quote live fluctuating share prices (e.g. do not say "Trading at $240 vs $420"). Focus on relative performance, business size, dividends, and volatility.
+1. DO NOT quote live fluctuating share prices (e.g. do not say "Trading at $240 vs ₦1,450"). Focus on relative performance, business size, dividends, and volatility.
 2. NEVER declare a "winner" or say one stock is "better" or a "buy". Describe differences, characteristics, and trade-offs neutrally.
-3. NO technical indicator names or jargon: NEVER use SMA, EMA, RSI, MACD, moving average, or histogram.
-4. Use ONLY the verified numbers provided above. Never invent extra numbers.
-5. Keep sentences short, conversational, and easy to understand.
-6. Provide 2 to 4 specific practical trade-offs for normal people (e.g. income from dividends vs growth from reinvestment, calm price stability vs bigger swings).
-7. Must include mandatory disclaimer: "Informational only. Not financial advice. Past performance does not predict the future."
+3. Use COMPANY NAMES (${stockA.companyName} and ${stockB.companyName})—never use "left" or "right" or "Stock A" / "Stock B".
+4. NO technical indicator names or jargon: NEVER use SMA, EMA, RSI, MACD, moving average, or histogram.
+5. Use ONLY the verified facts provided above. Never invent extra numbers.
+6. Keep sentences short, conversational, and easy to understand.
+7. Provide 2 to 4 specific practical trade-offs for normal people (e.g. income from dividends vs growth from reinvestment, calm price stability vs bigger swings).
+8. Must include mandatory disclaimer: ${
+    isCrossMarket
+      ? '"Informational only. Not financial advice. Currencies differ and exchange-rate changes are not included. Past performance does not predict the future."'
+      : '"Informational only. Not financial advice. Past performance does not predict the future."'
+  }
 
 Respond strictly in valid JSON matching this schema:
 {
   "summary": "2-3 plain-language sentences highlighting the main profile differences without live prices or winners",
   "tradeOffs": ["trade-off 1", "trade-off 2", "trade-off 3"],
   "takeaway": "balanced takeaway for normal people without advice",
-  "disclaimer": "Informational only. Not financial advice. Past performance does not predict the future."
+  "disclaimer": "${isCrossMarket ? "Informational only. Not financial advice. Currencies differ and exchange-rate changes are not included. Past performance does not predict the future." : "Informational only. Not financial advice. Past performance does not predict the future."}"
 }
 `.trim();
 
@@ -1048,21 +1114,48 @@ function generateSampleStockCompareAI(
   stockA: StockCompareMetrics,
   stockB: StockCompareMetrics
 ): StockCompareAIResponse {
-  const paysA = (stockA.dividendYield || 0) > 0;
-  const paysB = (stockB.dividendYield || 0) > 0;
+  const isCrossMarket = stockA.market !== stockB.market;
+  const isNgA = stockA.market === "NG";
+  const isNgB = stockB.market === "NG";
 
   const tradeOffs: string[] = [
-    `Company Size: ${stockA.companyName} is valued at ${stockA.companySizeWords}, while ${stockB.companyName} is valued at ${stockB.companySizeWords}.`,
-    paysA !== paysB
-      ? `Dividends: ${paysA ? stockA.companyName : stockB.companyName} pays cash dividends (${paysA ? stockA.dividendLabel : stockB.dividendLabel}), whereas ${paysA ? stockB.companyName : stockA.companyName} reinvests all profits back into expanding operations.`
-      : `Dividends: ${paysA ? "Both companies distribute cash dividends to shareholders." : "Neither company pays cash dividends, choosing to fund ongoing growth instead."}`,
-    `Price Swings: ${stockA.companyName}'s volatility is rated as ${stockA.upsAndDownsLabel.toLowerCase()}, compared to ${stockB.upsAndDownsLabel.toLowerCase()} for ${stockB.companyName}.`,
+    `Company Size: ${stockA.companyName} is valued as a ${stockA.companySizeWords.toLowerCase()}, while ${stockB.companyName} is valued as a ${stockB.companySizeWords.toLowerCase()}.`,
   ];
 
+  if (stockA.sector && stockB.sector && stockA.sector !== stockB.sector) {
+    tradeOffs.push(
+      `Sectors: ${stockA.companyName} operates in ${stockA.sector}, whereas ${stockB.companyName} operates in ${stockB.sector}.`
+    );
+  }
+
+  if (isNgA || isNgB) {
+    tradeOffs.push(
+      `Dividends: Dividend yield records for Nigerian stocks are not available on the free data plan.`
+    );
+  } else {
+    const paysA = (stockA.dividendYield || 0) > 0;
+    const paysB = (stockB.dividendYield || 0) > 0;
+    tradeOffs.push(
+      paysA !== paysB
+        ? `Dividends: ${paysA ? stockA.companyName : stockB.companyName} pays cash dividends (${paysA ? stockA.dividendLabel : stockB.dividendLabel}), whereas ${paysA ? stockB.companyName : stockA.companyName} reinvests all profits back into expanding operations.`
+        : `Dividends: ${paysA ? "Both companies distribute cash dividends to shareholders." : "Neither company pays cash dividends, choosing to fund ongoing growth instead."}`
+    );
+  }
+
+  tradeOffs.push(
+    `Price Swings: ${stockA.companyName}'s volatility is rated as ${stockA.upsAndDownsLabel.toLowerCase()}, compared to ${stockB.upsAndDownsLabel.toLowerCase()} for ${stockB.companyName}.`
+  );
+
+  const crossNotice = isCrossMarket ? " Currencies differ and exchange-rate changes are not included." : "";
+
   return {
-    summary: `${stockA.companyName} and ${stockB.companyName} represent two distinct market profiles. ${stockA.companyName} is rated as ${stockA.upsAndDownsLabel.toLowerCase()} with a 1-year return of ${stockA.return1Y !== null ? `${stockA.return1Y}%` : "steady trend"}, while ${stockB.companyName} is rated as ${stockB.upsAndDownsLabel.toLowerCase()}.`,
+    summary: `${stockA.companyName} and ${stockB.companyName} represent two distinct market profiles.${crossNotice} ${stockA.companyName} is rated as ${stockA.upsAndDownsLabel.toLowerCase()} with a 1-year return of ${stockA.return1Y !== null ? `${stockA.return1Y}%` : "steady trend"}, while ${stockB.companyName} is rated as ${stockB.upsAndDownsLabel.toLowerCase()}.`,
     tradeOffs,
-    takeaway: "Neither company is universally 'better'—investors seeking regular income look at dividend yield, while those prioritizing long-term growth focus on reinvestment.",
-    disclaimer: "Informational only. Not financial advice. Past performance does not predict the future.",
+    takeaway: isCrossMarket
+      ? "Because these stocks trade in different currencies, evaluate them on their business fundamentals, relative returns, and volatility rather than nominal share prices."
+      : "Neither company is universally 'better'—investors seeking regular income look at dividend yield, while those prioritizing long-term growth focus on reinvestment.",
+    disclaimer: isCrossMarket
+      ? "Informational only. Not financial advice. Currencies differ and exchange-rate changes are not included. Past performance does not predict the future."
+      : "Informational only. Not financial advice. Past performance does not predict the future.",
   };
 }

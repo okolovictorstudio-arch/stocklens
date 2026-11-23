@@ -1,11 +1,13 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getStockQuote, getStockProfile } from "@/lib/finnhub";
 import { getFiveYearDailyCandles } from "@/lib/twelvedata";
+import { getNgxCompany, getNgxHistory, isNgxSymbol } from "@/lib/ngx";
 import { calculateInvestedEarlier } from "@/lib/analytics";
 import { generateInvestedEarlierAI, GeminiAnalysisError } from "@/lib/gemini";
 import { withCache, CACHE_TTL } from "@/lib/cache";
 import { checkGeminiRateLimit } from "@/lib/rate-limit";
 import { cleanCompanyName } from "@/lib/utils";
+import type { Market } from "@/types/stock";
 
 export const maxDuration = 30;
 
@@ -16,8 +18,6 @@ export async function POST(request: NextRequest) {
   try {
     const body = await request.json().catch(() => ({}));
     const symbol = (body.symbol || "").trim().toUpperCase();
-    const rawAmount = parseFloat(body.amount);
-    const amount = !isNaN(rawAmount) && rawAmount > 0 ? Math.round(rawAmount * 100) / 100 : 100;
     const reqCompanyName = (body.companyName || "").trim();
     const deviceId = (body.deviceId || request.headers.get("x-device-id") || "").trim();
 
@@ -28,6 +28,25 @@ export async function POST(request: NextRequest) {
       );
     }
 
+    // Determine market (NG or US)
+    const isNg = body.market === "NG" || (body.market !== "US" && (await isNgxSymbol(symbol)));
+    const market: Market = isNg ? "NG" : "US";
+
+    // Validate amount:
+    // NG: default ₦100,000, max ₦1,000,000,000
+    // US: default $100, max $100,000,000
+    const rawAmount = parseFloat(body.amount);
+    let amount: number;
+    if (market === "NG") {
+      amount = !isNaN(rawAmount) && rawAmount > 0 && rawAmount <= 1_000_000_000
+        ? Math.round(rawAmount * 100) / 100
+        : 100_000;
+    } else {
+      amount = !isNaN(rawAmount) && rawAmount > 0 && rawAmount <= 100_000_000
+        ? Math.round(rawAmount * 100) / 100
+        : 100;
+    }
+
     // Check remaining deadline before data gathering
     if (deadlineTimestamp - Date.now() < 5000) {
       return NextResponse.json(
@@ -36,30 +55,51 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    const cacheKey = `invested_earlier:${symbol}:${amount}`;
+    const cacheKey = market === "NG"
+      ? `invested_earlier:NG:${symbol}:${amount}`
+      : `invested_earlier:${symbol}:${amount}`;
 
     const result = await withCache(
       cacheKey,
       CACHE_TTL.INVESTED_EARLIER,
       async () => {
-        // Fetch cached 5-year daily candles & quote concurrently
-        // Reuses server cache: 0 extra Twelve Data API credits!
-        const [quote, profile, candlesRes] = await Promise.all([
-          getStockQuote(symbol),
-          getStockProfile(symbol),
-          getFiveYearDailyCandles(symbol),
-        ]);
+        let candles: import("@/types/stock").CandleDataPoint[] = [];
+        let currentPrice = 0;
+        let companyName = "";
 
-        const candles = candlesRes.candles || [];
-        const currentPrice = quote?.currentPrice || (candles.length > 0 ? candles[candles.length - 1].close : 100);
-        const companyName = cleanCompanyName(reqCompanyName || profile?.name || symbol);
+        if (market === "NG") {
+          // Never call Finnhub or Twelve Data for NG stocks
+          const [company, historyRes] = await Promise.all([
+            getNgxCompany(symbol),
+            getNgxHistory(symbol),
+          ]);
 
-        if (candles.length === 0) {
-          throw new Error(`Historical candle data is not available for ${symbol}.`);
+          candles = historyRes?.candles || [];
+          currentPrice = company?.price || (candles.length > 0 ? candles[candles.length - 1].close : 0);
+          companyName = cleanCompanyName(reqCompanyName || company?.name || symbol);
+
+          if (candles.length === 0) {
+            throw new Error(`Historical price data is not available for Nigerian stock ${symbol}.`);
+          }
+        } else {
+          // Fetch cached 5-year daily candles & quote concurrently
+          const [quote, profile, candlesRes] = await Promise.all([
+            getStockQuote(symbol),
+            getStockProfile(symbol),
+            getFiveYearDailyCandles(symbol),
+          ]);
+
+          candles = candlesRes.candles || [];
+          currentPrice = quote?.currentPrice || (candles.length > 0 ? candles[candles.length - 1].close : 100);
+          companyName = cleanCompanyName(reqCompanyName || profile?.name || symbol);
+
+          if (candles.length === 0) {
+            throw new Error(`Historical candle data is not available for ${symbol}.`);
+          }
         }
 
         // 1. Pure calculation in code (always succeeds when candles exist)
-        const calculations = calculateInvestedEarlier(candles, amount, currentPrice, symbol);
+        const calculations = calculateInvestedEarlier(candles, amount, currentPrice, symbol, market);
 
         // 2. Attempt AI explanation in plain language, but NEVER let AI failure fail the calculations!
         let aiExplanation = null;
@@ -80,6 +120,8 @@ export async function POST(request: NextRequest) {
               amount,
               currentPrice,
               dataHistoryYears: calculations.dataHistoryYears,
+              market,
+              currency: market === "NG" ? "NGN" : "USD",
               scenarios: calculations.scenarios,
             },
             deadlineTimestamp,
@@ -96,6 +138,8 @@ export async function POST(request: NextRequest) {
         return {
           symbol,
           companyName,
+          market,
+          currency: market === "NG" ? "NGN" : "USD",
           amount,
           currentPrice,
           calculations,

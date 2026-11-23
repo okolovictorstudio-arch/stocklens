@@ -507,38 +507,18 @@ export function ChatContainer({ featureStatuses = [] }: ChatContainerProps) {
                             onDataLoaded={handleDataLoaded}
                           />
                         ) : msg.actionType === "invested_earlier" && msg.symbol ? (
-                          (msg.market === "NG" || activeMarket === "NG") ? (
-                            <div className="rounded-2xl border border-border bg-card p-5 sm:p-6 shadow-2xs space-y-2">
-                              <h3 className="text-base font-semibold text-foreground">
-                                What if I&apos;d invested earlier?
-                              </h3>
-                              <p className="text-sm text-muted-foreground leading-relaxed">
-                                What if I&apos;d invested earlier is coming soon for Nigerian stocks.
-                              </p>
-                            </div>
-                          ) : (
-                            <InvestedEarlierCard
-                              symbol={msg.symbol}
-                              companyName={msg.companyName || msg.symbol}
-                            />
-                          )
+                          <InvestedEarlierCard
+                            symbol={msg.symbol}
+                            companyName={msg.companyName || msg.symbol}
+                            market={msg.market || activeMarket}
+                          />
                         ) : msg.actionType === "compare" && msg.symbol ? (
-                          (msg.market === "NG" || activeMarket === "NG") ? (
-                            <div className="rounded-2xl border border-border bg-card p-5 sm:p-6 shadow-2xs space-y-2">
-                              <h3 className="text-base font-semibold text-foreground">
-                                Stock Comparison
-                              </h3>
-                              <p className="text-sm text-muted-foreground leading-relaxed">
-                                Comparing Nigerian stocks is coming soon.
-                              </p>
-                            </div>
-                          ) : (
-                            <StockCompareCard
-                              baseSymbol={msg.symbol}
-                              baseCompanyName={msg.companyName || msg.symbol}
-                              initialTargetSymbol={msg.compareSymbol}
-                            />
-                          )
+                          <StockCompareCard
+                            baseSymbol={msg.symbol}
+                            baseCompanyName={msg.companyName || msg.symbol}
+                            baseMarket={msg.market || activeMarket}
+                            initialTargetSymbol={msg.compareSymbol}
+                          />
                         ) : (
                           <div className="rounded-2xl border border-border bg-card p-5 sm:p-6 shadow-2xs space-y-3">
                             <p className="text-base text-foreground leading-relaxed whitespace-pre-line">
