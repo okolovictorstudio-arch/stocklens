@@ -1,4 +1,5 @@
 import { createClient, type SupabaseClient } from "@supabase/supabase-js";
+import { fetchWithCircuitBreaker, getHostFromUrl, isHostCircuitOpen } from "@/lib/circuit-breaker";
 
 /**
  * Server-only Supabase Admin Client.
@@ -6,6 +7,8 @@ import { createClient, type SupabaseClient } from "@supabase/supabase-js";
  * Uses SUPABASE_SERVICE_ROLE_KEY to interact with tables where RLS is enabled
  * with NO public policies. This key is strictly server-side and MUST NEVER
  * be exposed to the browser or use a NEXT_PUBLIC_ prefix.
+ *
+ * Hardened with a 3-second timeout and 60-second host circuit breaker.
  */
 
 let cachedAdminClient: SupabaseClient | null = null;
@@ -18,11 +21,19 @@ export function getSupabaseAdmin(): SupabaseClient | null {
     return null;
   }
 
+  const host = getHostFromUrl(url);
+  if (host && isHostCircuitOpen(host)) {
+    return null;
+  }
+
   if (!cachedAdminClient) {
     cachedAdminClient = createClient(url, key, {
       auth: {
         persistSession: false,
         autoRefreshToken: false,
+      },
+      global: {
+        fetch: (input, init) => fetchWithCircuitBreaker(input, { ...init, timeoutMs: 3000 }),
       },
     });
   }

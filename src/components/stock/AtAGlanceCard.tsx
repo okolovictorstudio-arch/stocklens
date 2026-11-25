@@ -372,7 +372,7 @@ export function AtAGlanceCard({
               </div>
               {overview.volatility.maxDrawdownPct !== null ? (
                 <span className="text-sm font-sans font-medium text-muted-foreground tabular-nums">
-                  -{overview.volatility.maxDrawdownPct}% dip
+                  -{overview.volatility.maxDrawdownPct.toFixed(1)}% dip
                 </span>
               ) : overview.volatility.beta !== null ? (
                 <span className="text-sm font-sans font-medium text-muted-foreground tabular-nums">

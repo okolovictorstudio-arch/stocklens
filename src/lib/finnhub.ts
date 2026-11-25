@@ -3,6 +3,7 @@
  * All requests are executed server-side.
  */
 import { withCache, CACHE_TTL } from "@/lib/cache";
+import { fetchWithCircuitBreaker } from "@/lib/circuit-breaker";
 import type {
   StockQuote,
   StockProfile,
@@ -243,7 +244,7 @@ export async function searchSymbols(query: string): Promise<SearchResultItem[]> 
 
     try {
       const url = `https://finnhub.io/api/v1/search?q=${encodeURIComponent(cleanQuery)}&token=${apiKey}`;
-      const res = await fetch(url);
+      const res = await fetchWithCircuitBreaker(url, { timeoutMs: 3000 });
       if (!res.ok) {
         throw new Error(`Finnhub search failed: ${res.statusText}`);
       }
@@ -301,7 +302,7 @@ export async function getStockQuote(symbol: string): Promise<StockQuote | null> 
 
     try {
       const url = `https://finnhub.io/api/v1/quote?symbol=${encodeURIComponent(cleanSymbol)}&token=${apiKey}`;
-      const res = await fetch(url);
+      const res = await fetchWithCircuitBreaker(url, { timeoutMs: 3000 });
       if (!res.ok) return null;
 
       const data = await res.json();
@@ -362,7 +363,7 @@ export async function getStockProfile(symbol: string): Promise<StockProfile | nu
 
     try {
       const url = `https://finnhub.io/api/v1/stock/profile2?symbol=${encodeURIComponent(cleanSymbol)}&token=${apiKey}`;
-      const res = await fetch(url);
+      const res = await fetchWithCircuitBreaker(url, { timeoutMs: 3000 });
       if (!res.ok) return null;
 
       const data = await res.json();
@@ -451,8 +452,8 @@ export async function getStockFundamentals(symbol: string): Promise<StockFundame
       )}&token=${apiKey}`;
 
       const [metricRes, earningsRes] = await Promise.all([
-        fetch(metricUrl),
-        fetch(earningsUrl),
+        fetchWithCircuitBreaker(metricUrl, { timeoutMs: 3000 }),
+        fetchWithCircuitBreaker(earningsUrl, { timeoutMs: 3000 }),
       ]);
 
       let metricData: Record<string, unknown> = {};

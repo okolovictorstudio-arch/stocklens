@@ -66,8 +66,13 @@ export function InvestedEarlierCard({
   // Fetch initial calculations and AI narrative
   React.useEffect(() => {
     let isCancelled = false;
+    let didAutoRetry = false;
 
-    async function executeFetch() {
+    async function executeFetch(isRetryAttempt = false) {
+      if (!isRetryAttempt) {
+        setIsLoading(true);
+        setErrorMsg(null);
+      }
       try {
         const res = await fetch("/api/invested-earlier", {
           method: "POST",
@@ -82,6 +87,18 @@ export function InvestedEarlierCard({
 
         if (!res.ok) {
           const errData = await res.json().catch(() => ({}));
+          // If NG and first failure, auto-retry once while showing loading indicator
+          if (isNg && !didAutoRetry && !isRetryAttempt) {
+            didAutoRetry = true;
+            await new Promise((r) => setTimeout(r, 2500));
+            if (!isCancelled) {
+              return await executeFetch(true);
+            }
+          }
+
+          if (isNg) {
+            throw new Error("Price history for this stock is not available yet. Try again in a few minutes.");
+          }
           throw new Error(errData.error || "The calculation service is busy, try again in a minute.");
         }
 
@@ -113,14 +130,14 @@ export function InvestedEarlierCard({
       } catch (err: unknown) {
         if (!isCancelled) {
           console.error("[InvestedEarlierCard] Error:", err);
-          setErrorMsg(
-            err instanceof Error
-              ? err.message
-              : "Historical candle data is not available for this symbol."
-          );
+          let msg = err instanceof Error ? err.message : "Price history for this stock is not available yet. Try again in a few minutes.";
+          if (isNg || msg.includes("Something went wrong on our side") || msg.includes("Historical candle data")) {
+            msg = "Price history for this stock is not available yet. Try again in a few minutes.";
+          }
+          setErrorMsg(msg);
         }
       } finally {
-        if (!isCancelled) {
+        if (!isCancelled && !didAutoRetry) {
           setIsLoading(false);
         }
       }
@@ -471,12 +488,12 @@ export function InvestedEarlierCard({
                   {activeScenario.lumpSum.returnPct >= 0 ? (
                     <span className="flex items-center text-emerald-600 dark:text-emerald-400 font-sans tabular-nums">
                       <ArrowUpRight className="size-4 shrink-0" />
-                      +{activeScenario.lumpSum.returnPct}% ({fmt(activeScenario.lumpSum.totalProfit)})
+                      +{activeScenario.lumpSum.returnPct.toFixed(1)}% ({fmt(activeScenario.lumpSum.totalProfit)})
                     </span>
                   ) : (
                     <span className="flex items-center text-rose-600 dark:text-rose-400 font-sans tabular-nums">
                       <ArrowDownRight className="size-4 shrink-0" />
-                      {activeScenario.lumpSum.returnPct}% ({fmt(activeScenario.lumpSum.totalProfit)})
+                      {activeScenario.lumpSum.returnPct.toFixed(1)}% ({fmt(activeScenario.lumpSum.totalProfit)})
                     </span>
                   )}
                 </div>
@@ -517,12 +534,12 @@ export function InvestedEarlierCard({
                   {activeScenario.monthlyDca.returnPct >= 0 ? (
                     <span className="flex items-center text-emerald-600 dark:text-emerald-400 font-sans tabular-nums">
                       <ArrowUpRight className="size-4 shrink-0" />
-                      +{activeScenario.monthlyDca.returnPct}% ({fmt(activeScenario.monthlyDca.totalProfit)})
+                      +{activeScenario.monthlyDca.returnPct.toFixed(1)}% ({fmt(activeScenario.monthlyDca.totalProfit)})
                     </span>
                   ) : (
                     <span className="flex items-center text-rose-600 dark:text-rose-400 font-sans tabular-nums">
                       <ArrowDownRight className="size-4 shrink-0" />
-                      {activeScenario.monthlyDca.returnPct}% ({fmt(activeScenario.monthlyDca.totalProfit)})
+                      {activeScenario.monthlyDca.returnPct.toFixed(1)}% ({fmt(activeScenario.monthlyDca.totalProfit)})
                     </span>
                   )}
                 </div>

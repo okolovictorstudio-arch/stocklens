@@ -14,6 +14,7 @@ export const maxDuration = 30;
 export async function POST(request: NextRequest) {
   const requestStartTime = Date.now();
   const deadlineTimestamp = requestStartTime + 25000; // Shared 25s deadline
+  let market: Market = "US";
 
   try {
     const body = await request.json().catch(() => ({}));
@@ -30,7 +31,7 @@ export async function POST(request: NextRequest) {
 
     // Determine market (NG or US)
     const isNg = body.market === "NG" || (body.market !== "US" && (await isNgxSymbol(symbol)));
-    const market: Market = isNg ? "NG" : "US";
+    market = isNg ? "NG" : "US";
 
     // Validate amount:
     // NG: default ₦100,000, max ₦1,000,000,000
@@ -79,7 +80,11 @@ export async function POST(request: NextRequest) {
           companyName = cleanCompanyName(reqCompanyName || company?.name || symbol);
 
           if (candles.length === 0) {
-            throw new Error(`Historical price data is not available for Nigerian stock ${symbol}.`);
+            throw new Error(
+              market === "NG"
+                ? "Price history for this stock is not available yet. Try again in a few minutes."
+                : `Historical candle data is not available for ${symbol}.`
+            );
           }
         } else {
           // Fetch cached 5-year daily candles & quote concurrently
@@ -157,6 +162,16 @@ export async function POST(request: NextRequest) {
       return NextResponse.json(
         { error: err.message, errorType: err.errorType },
         { status: err.errorType === "DAILY_QUOTA_EXCEEDED" || err.errorType === "RATE_LIMITED" ? 429 : 503 }
+      );
+    }
+
+    if (market === "NG") {
+      return NextResponse.json(
+        {
+          error: "Price history for this stock is not available yet. Try again in a few minutes.",
+          errorType: "NGX_HISTORY_PENDING",
+        },
+        { status: 404 }
       );
     }
 

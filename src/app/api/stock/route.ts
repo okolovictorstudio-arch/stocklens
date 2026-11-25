@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getStockQuote, getStockProfile, getStockFundamentals } from "@/lib/finnhub";
-import { getHistoricalCandles } from "@/lib/twelvedata";
+import { getHistoricalCandles, getFiveYearDailyCandles } from "@/lib/twelvedata";
 import {
   getNgxQuote,
   getNgxProfile,
@@ -96,8 +96,11 @@ export async function GET(request: NextRequest) {
       );
     }
 
-    // Fetch initial 1M candles (cached)
-    const candlesRes = await getHistoricalCandles(symbol, "1M", quote.currentPrice);
+    // Fetch initial 1M candles and 5Y master dataset (cached)
+    const [candlesRes, master5Y] = await Promise.all([
+      getHistoricalCandles(symbol, "1M", quote.currentPrice),
+      getFiveYearDailyCandles(symbol, quote.currentPrice),
+    ]);
 
     const responseData: StockDetailsResponse = {
       symbol,
@@ -106,6 +109,7 @@ export async function GET(request: NextRequest) {
       profile,
       fundamentals,
       candles: candlesRes.candles || [],
+      allCandles: master5Y.candles || candlesRes.candles || [],
       isCandlesAvailable: candlesRes.isAvailable,
       candlesErrorMessage: candlesRes.errorMessage,
       notes: candlesRes.notes,

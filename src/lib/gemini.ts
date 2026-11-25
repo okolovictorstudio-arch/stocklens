@@ -920,9 +920,9 @@ function generateSampleInvestedEarlierAI(data: InvestedEarlierPromptData): Inves
     const formattedAmt = `₦${data.amount.toLocaleString()}`;
 
     return {
-      summary: `If you had put ${formattedAmt} into ${data.companyName} 1 year ago, it would be worth about ₦${sc1.lumpSum.valueToday.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })} today (${sc1.lumpSum.returnPct >= 0 ? "+" : ""}${sc1.lumpSum.returnPct}%). Over ${sc2.years} year${sc2.years > 1 ? "s" : ""}, that same initial ${formattedAmt} would be worth about ₦${sc2.lumpSum.valueToday.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })} based on share price only.`,
+      summary: `If you had put ${formattedAmt} into ${data.companyName} 1 year ago, it would be worth about ₦${sc1.lumpSum.valueToday.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })} today (${sc1.lumpSum.returnPct >= 0 ? "+" : ""}${sc1.lumpSum.returnPct.toFixed(1)}%). Over ${sc2.years} year${sc2.years > 1 ? "s" : ""}, that same initial ${formattedAmt} would be worth about ₦${sc2.lumpSum.valueToday.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })} based on share price only.`,
       lumpVsMonthlyLesson: `Putting in a lump sum of ${formattedAmt} upfront put all money to work on Day 1, while putting in ${formattedAmt} every month spread your purchases across ${sc2.monthlyDca.totalMonths} months (totaling ₦${sc2.monthlyDca.totalInvested.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })} invested). Monthly buying put in more money over time, so compare the percentages, not the amounts.`,
-      drawdownLesson: `Investing is rarely a straight line up. Over the past ${sc2.years} year${sc2.years > 1 ? "s" : ""}, the biggest drop was around ${sc2.drawdown.maxDropPct}%. ${sc2.drawdown.recoveryExplanation}`,
+      drawdownLesson: `Investing is rarely a straight line up. Over the past ${sc2.years} year${sc2.years > 1 ? "s" : ""}, the biggest drop was around ${sc2.drawdown.maxDropPct.toFixed(1)}%. ${sc2.drawdown.recoveryExplanation}`,
       disclaimer: "Past performance does not predict the future. Based on share price only. Dividends are not included. Informational only. Not financial advice.",
     };
   }
@@ -931,9 +931,9 @@ function generateSampleInvestedEarlierAI(data: InvestedEarlierPromptData): Inves
   const sc5 = data.scenarios["5Y"].isAvailable ? data.scenarios["5Y"] : data.scenarios["3Y"].isAvailable ? data.scenarios["3Y"] : sc1;
 
   return {
-    summary: `If you had put $${data.amount} into ${data.companyName} 1 year ago, it would be worth about $${sc1.lumpSum.valueToday.toFixed(2)} today (${sc1.lumpSum.returnPct >= 0 ? "+" : ""}${sc1.lumpSum.returnPct}%). Over ${sc5.years} years, that same initial $${data.amount} grew into about $${sc5.lumpSum.valueToday.toFixed(2)}.`,
+    summary: `If you had put $${data.amount} into ${data.companyName} 1 year ago, it would be worth about $${sc1.lumpSum.valueToday.toFixed(2)} today (${sc1.lumpSum.returnPct >= 0 ? "+" : ""}${sc1.lumpSum.returnPct.toFixed(1)}%). Over ${sc5.years} years, that same initial $${data.amount} grew into about $${sc5.lumpSum.valueToday.toFixed(2)}.`,
     lumpVsMonthlyLesson: `Putting in a lump sum of $${data.amount} upfront took immediate advantage of early price levels, while putting in $${data.amount} every month spread your risk across ${sc5.monthlyDca.totalMonths} separate purchases, totaling $${sc5.monthlyDca.totalInvested.toFixed(2)} invested.`,
-    drawdownLesson: `Investing is rarely a straight line up. Over the past ${sc5.years} years, the biggest drop was around ${sc5.drawdown.maxDropPct}%. ${sc5.drawdown.recoveryExplanation}`,
+    drawdownLesson: `Investing is rarely a straight line up. Over the past ${sc5.years} years, the biggest drop was around ${sc5.drawdown.maxDropPct.toFixed(1)}%. ${sc5.drawdown.recoveryExplanation}`,
     disclaimer: "Past performance does not predict the future. Informational only. Not financial advice.",
   };
 }
@@ -974,48 +974,50 @@ export async function generateStockComparisonAI(
   const contextNotes: string[] = [];
   if (isCrossMarket) {
     contextNotes.push(
-      "- CROSS-MARKET NOTICE: These two companies trade on different exchanges with different currencies (US Dollar and Nigerian Naira). Currencies differ and exchange-rate changes are not included. DO NOT compare raw share prices or currency amounts. Compare only percentage returns, business scale, volatility, and sector characteristics."
+      "- CROSS-MARKET NOTICE: These two companies trade on different exchanges with different currencies (US Dollar and Nigerian Naira). Currencies differ and exchange-rate changes are not included. DO NOT compare raw share prices or currency amounts. SIZES ARE NOT COMPARED ACROSS MARKETS: State ONCE in the comparison summary that market sizes are not compared across markets because their currencies differ. Hide all market-cap amounts and size labels entirely."
     );
   }
   if (isNgA || isNgB) {
     contextNotes.push(
-      "- NIGERIAN MARKET NOTICE: Dividend yield and profit data are not available for Nigerian stocks on the free data plan. Prices come from the free data plan; days without a price change may be omitted from price history."
+      "- NIGERIAN MARKET NOTICE: All Nigerian currency amounts must use ₦ (never $). Dividend yield and profit data are not available for Nigerian stocks on the free data plan. Prices come from the free data plan; days without a price change may be omitted from price history."
     );
   }
 
   const prompt = `
 You are a calm, objective financial educator writing for regular people (like a smart 15-year-old).
-Explain the main differences and practical trade-offs between these two companies.
+Explain the main key differences between these two companies.
 
 COMPANY A: ${stockA.companyName} (${stockA.symbol})
 - Market: ${stockA.market || "US"} (${stockA.currency || "USD"})
-- Valuation / Size: ${stockA.companySizeWords}
+${isCrossMarket ? "- Valuation / Size: Not compared across markets" : `- Valuation / Size: ${stockA.companySizeWords}`}
 - Sector: ${stockA.sector || "General"}
-- 1-Year Price Return: ${stockA.return1Y !== null ? `${stockA.return1Y}%` : "Not enough 1Y data"}
+- 1-Year Price Return: ${stockA.return1Y !== null ? `${stockA.return1Y >= 0 ? "+" : ""}${stockA.return1Y.toFixed(1)}%` : "Not enough 1Y data"}
 - Cash Dividends: ${stockA.dividendLabel}
-- Volatility / Ups & Downs: ${stockA.upsAndDownsLabel}
+- Volatility / Ups & Downs: ${stockA.upsAndDownsLabel}${stockA.maxDrawdownPct !== null ? ` (-${stockA.maxDrawdownPct.toFixed(1)}% deepest drop over the past year)` : ""}
 - Yearly Price Position: ${stockA.pricePositionLabel}
 
 COMPANY B: ${stockB.companyName} (${stockB.symbol})
 - Market: ${stockB.market || "US"} (${stockB.currency || "USD"})
-- Valuation / Size: ${stockB.companySizeWords}
+${isCrossMarket ? "- Valuation / Size: Not compared across markets" : `- Valuation / Size: ${stockB.companySizeWords}`}
 - Sector: ${stockB.sector || "General"}
-- 1-Year Price Return: ${stockB.return1Y !== null ? `${stockB.return1Y}%` : "Not enough 1Y data"}
+- 1-Year Price Return: ${stockB.return1Y !== null ? `${stockB.return1Y >= 0 ? "+" : ""}${stockB.return1Y.toFixed(1)}%` : "Not enough 1Y data"}
 - Cash Dividends: ${stockB.dividendLabel}
-- Volatility / Ups & Downs: ${stockB.upsAndDownsLabel}
+- Volatility / Ups & Downs: ${stockB.upsAndDownsLabel}${stockB.maxDrawdownPct !== null ? ` (-${stockB.maxDrawdownPct.toFixed(1)}% deepest drop over the past year)` : ""}
 - Yearly Price Position: ${stockB.pricePositionLabel}
 
 ${contextNotes.join("\n")}
 
 STRICT PLAIN-LANGUAGE AND COMPARISON RULES:
-1. DO NOT quote live fluctuating share prices (e.g. do not say "Trading at $240 vs ₦1,450"). Focus on relative performance, business size, dividends, and volatility.
-2. NEVER declare a "winner" or say one stock is "better" or a "buy". Describe differences, characteristics, and trade-offs neutrally.
-3. Use COMPANY NAMES (${stockA.companyName} and ${stockB.companyName})—never use "left" or "right" or "Stock A" / "Stock B".
-4. NO technical indicator names or jargon: NEVER use SMA, EMA, RSI, MACD, moving average, or histogram.
-5. Use ONLY the verified facts provided above. Never invent extra numbers.
-6. Keep sentences short, conversational, and easy to understand.
-7. Provide 2 to 4 specific practical trade-offs for normal people (e.g. income from dividends vs growth from reinvestment, calm price stability vs bigger swings).
-8. Must include mandatory disclaimer: ${
+1. DO NOT quote live fluctuating share prices. Focus on relative percentage performance, dividends, volatility, and sector characteristics.
+2. NEVER declare a "winner" or say one stock is "better" or a "buy". Describe differences and characteristics neutrally.
+3. ${isCrossMarket ? 'SIZES ARE NOT COMPARED ACROSS MARKETS: State once in the summary that company sizes are not compared across markets due to differing currencies. Do NOT mention market-cap amounts or size labels.' : 'Use ₦ for Nigerian stocks and $ for US stocks.'}
+4. Use COMPANY NAMES (${stockA.companyName} and ${stockB.companyName})—never use "left" or "right" or "Stock A" / "Stock B".
+5. NO technical indicator names or jargon: NEVER use SMA, EMA, RSI, MACD, beta, moving average, or histogram.
+6. Format every percentage with exactly one decimal place (e.g. +24.2%, -4.9%).
+7. Sectors must be in sentence case.
+8. DO NOT phrase the takeaway as a choice between the two (do NOT say "choose X if... or Y if..."). Summarize their distinct profiles objectively.
+9. Provide 2 to 4 key differences between the companies.
+10. Must include mandatory disclaimer: ${
     isCrossMarket
       ? '"Informational only. Not financial advice. Currencies differ and exchange-rate changes are not included. Past performance does not predict the future."'
       : '"Informational only. Not financial advice. Past performance does not predict the future."'
@@ -1023,9 +1025,9 @@ STRICT PLAIN-LANGUAGE AND COMPARISON RULES:
 
 Respond strictly in valid JSON matching this schema:
 {
-  "summary": "2-3 plain-language sentences highlighting the main profile differences without live prices or winners",
-  "tradeOffs": ["trade-off 1", "trade-off 2", "trade-off 3"],
-  "takeaway": "balanced takeaway for normal people without advice",
+  "summary": "2-3 plain-language sentences highlighting the main profile differences without live prices, winners, or cross-market size comparisons.${isCrossMarket ? " State once that sizes are not compared across markets." : ""}",
+  "tradeOffs": ["key difference 1", "key difference 2", "key difference 3"],
+  "takeaway": "balanced objective takeaway for normal people without phrasing as a choice between the two",
   "disclaimer": "${isCrossMarket ? "Informational only. Not financial advice. Currencies differ and exchange-rate changes are not included. Past performance does not predict the future." : "Informational only. Not financial advice. Past performance does not predict the future."}"
 }
 `.trim();
@@ -1118,9 +1120,13 @@ function generateSampleStockCompareAI(
   const isNgA = stockA.market === "NG";
   const isNgB = stockB.market === "NG";
 
-  const tradeOffs: string[] = [
-    `Company Size: ${stockA.companyName} is valued as a ${stockA.companySizeWords.toLowerCase()}, while ${stockB.companyName} is valued as a ${stockB.companySizeWords.toLowerCase()}.`,
-  ];
+  const tradeOffs: string[] = [];
+
+  if (!isCrossMarket && stockA.companySizeWords && stockB.companySizeWords) {
+    tradeOffs.push(
+      `Company Size: ${stockA.companyName} is valued as a ${stockA.companySizeWords.toLowerCase()}, while ${stockB.companyName} is valued as a ${stockB.companySizeWords.toLowerCase()}.`
+    );
+  }
 
   if (stockA.sector && stockB.sector && stockA.sector !== stockB.sector) {
     tradeOffs.push(
@@ -1143,17 +1149,24 @@ function generateSampleStockCompareAI(
   }
 
   tradeOffs.push(
-    `Price Swings: ${stockA.companyName}'s volatility is rated as ${stockA.upsAndDownsLabel.toLowerCase()}, compared to ${stockB.upsAndDownsLabel.toLowerCase()} for ${stockB.companyName}.`
+    `Price Swings: ${stockA.companyName}'s volatility over the past year is rated as ${stockA.upsAndDownsLabel.toLowerCase()}${stockA.maxDrawdownPct !== null ? ` (-${stockA.maxDrawdownPct.toFixed(1)}% deepest dip)` : ""}, compared to ${stockB.upsAndDownsLabel.toLowerCase()}${stockB.maxDrawdownPct !== null ? ` (-${stockB.maxDrawdownPct.toFixed(1)}% deepest dip)` : ""} for ${stockB.companyName}.`
   );
 
-  const crossNotice = isCrossMarket ? " Currencies differ and exchange-rate changes are not included." : "";
+  const retAStr = stockA.return1Y !== null ? `${stockA.return1Y >= 0 ? "+" : ""}${stockA.return1Y.toFixed(1)}%` : "steady trend";
+  const retBStr = stockB.return1Y !== null ? `${stockB.return1Y >= 0 ? "+" : ""}${stockB.return1Y.toFixed(1)}%` : "steady trend";
+
+  const summary = isCrossMarket
+    ? `${stockA.companyName} and ${stockB.companyName} trade in different markets and currencies, so market sizes are not compared across markets. Over the past year, ${stockA.companyName} returned ${retAStr} with a ${stockA.upsAndDownsLabel.toLowerCase()} rating, while ${stockB.companyName} returned ${retBStr} with a ${stockB.upsAndDownsLabel.toLowerCase()} rating.`
+    : `${stockA.companyName} and ${stockB.companyName} represent two distinct market profiles. Over the past year, ${stockA.companyName} returned ${retAStr} with a ${stockA.upsAndDownsLabel.toLowerCase()} rating, while ${stockB.companyName} returned ${retBStr} with a ${stockB.upsAndDownsLabel.toLowerCase()} rating.`;
+
+  const takeaway = isCrossMarket
+    ? "Because these stocks trade in different currencies, evaluate them on their business fundamentals, relative percentage returns, and volatility rather than comparing market sizes or share prices."
+    : "Both companies exhibit distinct operating profiles, reflecting differences in their industry sectors, dividend distribution, and price volatility over the past year.";
 
   return {
-    summary: `${stockA.companyName} and ${stockB.companyName} represent two distinct market profiles.${crossNotice} ${stockA.companyName} is rated as ${stockA.upsAndDownsLabel.toLowerCase()} with a 1-year return of ${stockA.return1Y !== null ? `${stockA.return1Y}%` : "steady trend"}, while ${stockB.companyName} is rated as ${stockB.upsAndDownsLabel.toLowerCase()}.`,
+    summary,
     tradeOffs,
-    takeaway: isCrossMarket
-      ? "Because these stocks trade in different currencies, evaluate them on their business fundamentals, relative returns, and volatility rather than nominal share prices."
-      : "Neither company is universally 'better'—investors seeking regular income look at dividend yield, while those prioritizing long-term growth focus on reinvestment.",
+    takeaway,
     disclaimer: isCrossMarket
       ? "Informational only. Not financial advice. Currencies differ and exchange-rate changes are not included. Past performance does not predict the future."
       : "Informational only. Not financial advice. Past performance does not predict the future.",

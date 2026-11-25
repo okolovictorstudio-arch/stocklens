@@ -15,6 +15,7 @@
 import { withCache } from "@/lib/cache";
 import { getSupabaseAdmin } from "@/lib/supabase";
 import { getNgnMarketApiKey } from "@/lib/env";
+import { fetchWithCircuitBreaker } from "@/lib/circuit-breaker";
 import type {
   StockQuote,
   StockProfile,
@@ -22,6 +23,16 @@ import type {
   StockFundamentals,
   MarketStatus,
 } from "@/types/stock";
+
+/**
+ * Converts a string to Sentence case (e.g. "INDUSTRIAL GOODS" -> "Industrial goods").
+ */
+export function toSentenceCase(str?: string | null): string {
+  if (!str) return "";
+  const trimmed = str.trim();
+  if (!trimmed) return "";
+  return trimmed.charAt(0).toUpperCase() + trimmed.slice(1).toLowerCase();
+}
 
 export interface NgnCompany {
   id: number;
@@ -89,8 +100,8 @@ const REAL_VERIFIED_SAMPLE: NgnCompany[] = [
     symbol: "DANGCEM",
     name: "DANGOTE CEMENT PLC",
     logo_url: "https://cdn.jsdelivr.net/gh/ngnmarket/ngx-logos/dist/png/DANGCEM.png",
-    sector: "INDUSTRIAL GOODS",
-    sub_sector: "Building Materials",
+    sector: "Industrial goods",
+    sub_sector: "Building materials",
     market_classification: "Premium Board",
     shares_outstanding: 16873559251,
     price: 1323,
@@ -101,10 +112,10 @@ const REAL_VERIFIED_SAMPLE: NgnCompany[] = [
     market_cap: 22323718889073,
     price_change: 0,
     price_change_percent: 0,
-    change_7d_percent: -9.9939,
-    change_52w_percent: 147.4747,
-    change_1m_percent: 31.25,
-    change_ytd_percent: 117.2414,
+    change_7d_percent: -10.0,
+    change_52w_percent: 147.5,
+    change_1m_percent: 31.3,
+    change_ytd_percent: 117.2,
     high_52wk: 1490,
     low_52wk: 588,
     last_updated: "2026-11-20T16:00:06.000Z",
@@ -482,11 +493,12 @@ export async function getNgxCompanies(): Promise<NgxCacheEnvelope> {
       // Fetch pages (normally just 1 page since limit=200 covers all 151 companies)
       while (hasNext && page <= 5) {
         const url = `https://api.ngnmarket.com/v1/companies?limit=200&page=${page}`;
-        const res = await fetch(url, {
+        const res = await fetchWithCircuitBreaker(url, {
           headers: {
             Authorization: `Bearer ${apiKey}`,
             Accept: "application/json",
           },
+          timeoutMs: 3000,
         });
 
         if (!res.ok) {
@@ -633,10 +645,10 @@ export async function getNgxProfile(symbol: string): Promise<StockProfile | null
     marketCapitalization: c.market_cap ?? 0,
     shareOutstanding: c.shares_outstanding,
     logo: c.logo_url,
-    sector: c.sector,
-    subSector: c.sub_sector,
+    sector: toSentenceCase(c.sector),
+    subSector: toSentenceCase(c.sub_sector),
     marketClassification: c.market_classification,
-    finnhubIndustry: c.sector || "Nigerian Equities",
+    finnhubIndustry: toSentenceCase(c.sector) || "Nigerian Equities",
     isMock: false,
   };
 }

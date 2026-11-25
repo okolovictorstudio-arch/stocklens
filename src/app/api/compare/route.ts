@@ -9,6 +9,7 @@ import {
   buildQuickComparison,
   formatMarketCapWords,
   findLastCloseOnOrBefore,
+  toSentenceCase,
   type StockCompareMetrics,
   type NormalizedComparisonResult,
 } from "@/lib/analytics";
@@ -62,10 +63,11 @@ function buildUsStockMetrics(
     candles,
     beta: fundamentals?.beta ?? null,
     dividendYield: fundamentals?.dividendYield ?? null,
+    market: "US",
   });
 
   const return1Y = calculate1YearReturn(candles, currentPrice);
-  const capWords = formatMarketCapWords(fundamentals?.marketCap ?? profile?.marketCapitalization ?? null);
+  const capWords = formatMarketCapWords(fundamentals?.marketCap ?? profile?.marketCapitalization ?? null, "US");
   const { change1m, changeYtd } = computeUsRecentChanges(candles, currentPrice);
 
   return {
@@ -90,7 +92,7 @@ function buildUsStockMetrics(
     week52High: fundamentals?.week52High ?? null,
     market: "US",
     currency: "USD",
-    sector: profile?.finnhubIndustry || "US Equities",
+    sector: toSentenceCase(profile?.finnhubIndustry || "US Equities"),
     change1mPercent: change1m,
     changeYtdPercent: changeYtd,
     change52wPercent: return1Y,
@@ -108,18 +110,20 @@ function buildNgxStockMetrics(
   const marketStatus = "closed";
   const companyName = cleanCompanyName(company?.name || symbol);
 
+  const rawCap = company?.market_cap ?? null;
   const overview = computeAtAGlanceOverview({
-    marketCapMillions: company?.market_cap ? company.market_cap / 1_000_000 : null,
+    marketCapMillions: rawCap,
     currentPrice,
     low52: company?.low_52wk ?? null,
     high52: company?.high_52wk ?? null,
     candles,
     beta: null,
     dividendYield: null,
+    market: "NG",
   });
 
   const return1Y = calculate1YearReturn(candles, currentPrice);
-  const capWords = formatMarketCapWords(company?.market_cap ? company.market_cap / 1_000_000 : null);
+  const capWords = formatMarketCapWords(rawCap, "NG");
 
   return {
     symbol,
@@ -141,7 +145,7 @@ function buildNgxStockMetrics(
     week52High: company?.high_52wk ?? null,
     market: "NG",
     currency: "NGN",
-    sector: company?.sector || company?.sub_sector || "Nigerian Equities",
+    sector: toSentenceCase(company?.sector || company?.sub_sector || "Nigerian Equities"),
     change1mPercent: company?.change_1m_percent ?? null,
     changeYtdPercent: company?.change_ytd_percent ?? null,
     change52wPercent: company?.change_52w_percent ?? return1Y,
@@ -209,7 +213,10 @@ export async function GET(request: NextRequest) {
       candlesA = historyResA?.candles || [];
       if (!candlesA.length) {
         return NextResponse.json(
-          { error: `Historical price data is not available for Nigerian stock ${baseSym}.` },
+          {
+            error: "Price history for this stock is not available yet. Try again in a few minutes.",
+            errorType: "NGX_HISTORY_PENDING",
+          },
           { status: 404 }
         );
       }
@@ -239,7 +246,10 @@ export async function GET(request: NextRequest) {
       candlesB = historyResB?.candles || [];
       if (!candlesB.length) {
         return NextResponse.json(
-          { error: `Historical price data is not available for Nigerian stock ${targetSym}.` },
+          {
+            error: "Price history for this stock is not available yet. Try again in a few minutes.",
+            errorType: "NGX_HISTORY_PENDING",
+          },
           { status: 404 }
         );
       }
@@ -262,6 +272,12 @@ export async function GET(request: NextRequest) {
     }
 
     const isCrossMarket = marketA !== marketB;
+
+    // For US against NG, hide market-cap amounts and size labels entirely
+    if (isCrossMarket) {
+      stockA.companySizeWords = "";
+      stockB.companySizeWords = "";
+    }
 
     // Determine normalized series
     // If either stock is NG, history covers up to ~2 years -> ranges "1Y" and "2Y"
@@ -312,6 +328,14 @@ export async function GET(request: NextRequest) {
       );
     }
 
+    // Ensure 1-year figures strictly match the 1Y normalized series across cards
+    if (normalized["1Y"]) {
+      stockA.return1Y = normalized["1Y"].currentReturnA;
+      stockB.return1Y = normalized["1Y"].currentReturnB;
+      stockA.change52wPercent = stockA.return1Y;
+      stockB.change52wPercent = stockB.return1Y;
+    }
+
     return NextResponse.json({
       stockA,
       stockB,
@@ -321,8 +345,11 @@ export async function GET(request: NextRequest) {
   } catch (err: unknown) {
     console.error("[GET /api/compare Error]:", err);
     return NextResponse.json(
-      { error: "Unable to calculate comparison right now. Please try again." },
-      { status: 500 }
+      {
+        error: "Price history for this stock is not available yet. Try again in a few minutes.",
+        errorType: "NGX_HISTORY_PENDING",
+      },
+      { status: 404 }
     );
   }
 }

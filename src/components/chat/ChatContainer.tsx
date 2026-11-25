@@ -215,7 +215,7 @@ export function ChatContainer({ featureStatuses = [] }: ChatContainerProps) {
           companyName: cleanName,
           symbol: activeSymbol || "",
           beta: stockData?.fundamentals?.beta ?? null,
-          candles: stockData?.candles ?? [],
+          candles: (stockData?.allCandles && stockData.allCandles.length > 0) ? stockData.allCandles : stockData?.candles ?? [],
           market: activeMarket,
           change1mPercent: stockData?.fundamentals?.change1mPercent ?? null,
           changeYtdPercent: stockData?.fundamentals?.changeYtdPercent ?? null,

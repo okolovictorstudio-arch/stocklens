@@ -5,6 +5,16 @@
 import type { CandleDataPoint, Market } from "@/types/stock";
 import type { StockAnalysisOutput, GroundTruthData } from "@/types/analysis";
 
+/**
+ * Converts a string to Sentence case (e.g. "INDUSTRIAL GOODS" -> "Industrial goods").
+ */
+export function toSentenceCase(str?: string | null): string {
+  if (!str) return "";
+  const trimmed = str.trim();
+  if (!trimmed) return "";
+  return trimmed.charAt(0).toUpperCase() + trimmed.slice(1).toLowerCase();
+}
+
 export interface CompanySizeInfo {
   label: "Giant" | "Large" | "Medium" | "Small";
   rawCapMillions: number | null;
@@ -238,174 +248,103 @@ export function getPricePosition(
  * Moderate: Max drop 15% - 30% (or Beta 0.85 - 1.3)
  * Bumpy: Max drop > 30% (or Beta > 1.3)
  */
+/**
+ * Calculates price stability (Ups and downs) from historical candles.
+ * Computes deepest peak-to-trough drop over the past 1 year for both US and NG.
+ * Calm: Max drop < 15%
+ * Moderate: Max drop 15% - 30%
+ * Bumpy: Max drop > 30%
+ * Never uses beta as the label.
+ */
 export function getVolatility(
   candles: CandleDataPoint[],
   beta: number | null,
   market: Market = "US"
 ): VolatilityInfo {
-  // NGX stocks: Ups & Downs computed from closes over the past year
-  if (market === "NG") {
-    if (!candles || candles.length < 2) {
-      return {
-        label: "Not enough history yet",
-        maxDrawdownPct: null,
-        beta: null,
-        explanation: "Historical price data is loading or not yet available for this stock.",
-      };
-    }
+  if (!candles || candles.length < 2) {
+    return {
+      label: "Not enough history yet",
+      maxDrawdownPct: null,
+      beta: null,
+      explanation:
+        market === "NG"
+          ? "Historical price data is loading or not yet available for this stock."
+          : "Historical price data is not yet available for this stock.",
+    };
+  }
 
-    // Filter to the past 1 year of closes
-    const latestBar = candles[candles.length - 1];
-    const latestTimeSec = typeof latestBar.time === "number"
+  // Filter to the past 1 year of closes
+  const latestBar = candles[candles.length - 1];
+  const latestTimeSec =
+    typeof latestBar.time === "number"
       ? latestBar.time
       : Math.floor(new Date(latestBar.time).getTime() / 1000);
-    const oneYearAgoSec = latestTimeSec - 365 * 86_400;
+  const oneYearAgoSec = latestTimeSec - 365 * 86_400;
 
-    // Step-series rule: use last known close on or before oneYearAgoSec
-    let priorBar: CandleDataPoint | null = null;
-    const yearBars: CandleDataPoint[] = [];
+  // Step-series rule: use last known close on or before oneYearAgoSec
+  let priorBar: CandleDataPoint | null = null;
+  const yearBars: CandleDataPoint[] = [];
 
-    for (const c of candles) {
-      const t = typeof c.time === "number" ? c.time : Math.floor(new Date(c.time).getTime() / 1000);
-      if (t <= oneYearAgoSec) {
-        priorBar = c;
-      } else {
-        yearBars.push(c);
-      }
+  for (const c of candles) {
+    const t = typeof c.time === "number" ? c.time : Math.floor(new Date(c.time).getTime() / 1000);
+    if (t <= oneYearAgoSec) {
+      priorBar = c;
+    } else {
+      yearBars.push(c);
     }
+  }
 
-    const calcBars = priorBar ? [priorBar, ...yearBars] : (yearBars.length > 0 ? yearBars : candles);
+  const calcBars = priorBar ? [priorBar, ...yearBars] : yearBars.length > 0 ? yearBars : candles;
 
-    if (calcBars.length < 2) {
-      return {
-        label: "Not enough history yet",
-        maxDrawdownPct: null,
-        beta: null,
-        explanation: "Not enough price history over the past year to measure price swings.",
-      };
-    }
-
-    // Compute biggest drop over the past year from the closes
-    let peak = -Infinity;
-    let maxDrawdown = 0;
-
-    for (const c of calcBars) {
-      if (c.close > peak) {
-        peak = c.close;
-      }
-      if (peak > 0) {
-        const drawdown = (peak - c.close) / peak;
-        if (drawdown > maxDrawdown) {
-          maxDrawdown = drawdown;
-        }
-      }
-    }
-
-    const maxDrawdownPct = Math.round(maxDrawdown * 1000) / 10;
-
-    if (maxDrawdownPct < 15) {
-      return {
-        label: "Calm",
-        maxDrawdownPct,
-        beta: null,
-        explanation: `Price swings have been relatively gentle over the past year, with the biggest drop around ${maxDrawdownPct}% from its peak.`,
-      };
-    }
-    if (maxDrawdownPct <= 30) {
-      return {
-        label: "Moderate",
-        maxDrawdownPct,
-        beta: null,
-        explanation: `Experienced regular ups and downs over the past year, with a peak-to-trough dip of ${maxDrawdownPct}%.`,
-      };
-    }
+  if (calcBars.length < 2) {
     return {
-      label: "Bumpy",
+      label: "Not enough history yet",
+      maxDrawdownPct: null,
+      beta: null,
+      explanation: "Not enough price history over the past year to measure price swings.",
+    };
+  }
+
+  // Compute biggest peak-to-trough drop over the past year from the closes
+  let peak = -Infinity;
+  let maxDrawdown = 0;
+
+  for (const c of calcBars) {
+    if (c.close > peak) {
+      peak = c.close;
+    }
+    if (peak > 0) {
+      const drawdown = (peak - c.close) / peak;
+      if (drawdown > maxDrawdown) {
+        maxDrawdown = drawdown;
+      }
+    }
+  }
+
+  const maxDrawdownPct = Math.round(maxDrawdown * 1000) / 10;
+
+  // Consistent bands across At-a-glance, Compare, AI comparison, and Quick Answers
+  if (maxDrawdownPct < 15) {
+    return {
+      label: "Calm",
       maxDrawdownPct,
       beta: null,
-      explanation: `Noticed significant volatility over the past year, having experienced a sharp dip of ${maxDrawdownPct}% from its high point.`,
+      explanation: `Price swings have been relatively gentle over the past year, with the biggest drop around ${maxDrawdownPct.toFixed(1)}% from its peak.`,
     };
   }
-
-  // US Equities logic
-  let maxDrawdownPct: number | null = null;
-
-  if (candles && candles.length >= 10) {
-    let peak = -Infinity;
-    let maxDrawdown = 0;
-
-    for (const c of candles) {
-      if (c.close > peak) {
-        peak = c.close;
-      }
-      if (peak > 0) {
-        const drawdown = (peak - c.close) / peak;
-        if (drawdown > maxDrawdown) {
-          maxDrawdown = drawdown;
-        }
-      }
-    }
-
-    maxDrawdownPct = Math.round(maxDrawdown * 1000) / 10; // e.g. 18.5%
-  }
-
-  // Evaluate volatility label
-  if (maxDrawdownPct !== null) {
-    if (maxDrawdownPct < 15) {
-      return {
-        label: "Calm",
-        maxDrawdownPct,
-        beta,
-        explanation: `Price swings have been relatively gentle, with the biggest drop around ${maxDrawdownPct}% from its peak.`,
-      };
-    }
-    if (maxDrawdownPct <= 30) {
-      return {
-        label: "Moderate",
-        maxDrawdownPct,
-        beta,
-        explanation: `Experienced regular ups and downs typical of the stock market, with a peak-to-trough dip of ${maxDrawdownPct}%.`,
-      };
-    }
+  if (maxDrawdownPct <= 30) {
     return {
-      label: "Bumpy",
+      label: "Moderate",
       maxDrawdownPct,
-      beta,
-      explanation: `Noticed significant volatility, having experienced a sharp dip of ${maxDrawdownPct}% from its high point.`,
+      beta: null,
+      explanation: `Experienced regular ups and downs over the past year, with a peak-to-trough dip of ${maxDrawdownPct.toFixed(1)}%.`,
     };
   }
-
-  // Fallback to beta if candles are not yet loaded
-  if (beta !== null) {
-    if (beta < 0.85) {
-      return {
-        label: "Calm",
-        maxDrawdownPct: null,
-        beta,
-        explanation: `Beta is ${beta.toFixed(2)}, indicating the price tends to swing less than the broader market.`,
-      };
-    }
-    if (beta <= 1.3) {
-      return {
-        label: "Moderate",
-        maxDrawdownPct: null,
-        beta,
-        explanation: `Beta is ${beta.toFixed(2)}, moving generally in tandem with typical stock market swings.`,
-      };
-    }
-    return {
-      label: "Bumpy",
-      maxDrawdownPct: null,
-      beta,
-      explanation: `Beta is ${beta.toFixed(2)}, indicating the price tends to swing noticeably wider than the broader market.`,
-    };
-  }
-
   return {
-    label: "Moderate",
-    maxDrawdownPct: null,
+    label: "Bumpy",
+    maxDrawdownPct,
     beta: null,
-    explanation: "Typical market swings based on general industry benchmarks.",
+    explanation: `Noticed significant volatility over the past year, having experienced a sharp dip of ${maxDrawdownPct.toFixed(1)}% from its peak.`,
   };
 }
 
@@ -694,10 +633,10 @@ export function computeScenario(
     };
   }
 
-  // Find start candle on or immediately after targetSec (skipping weekends/holidays)
-  const startCandle = findCandleOnOrAfter(candles, targetSec) || earliestCandle;
+  // One shared start-date rule: start price = last known close on or before targetSec, label with targetDate
+  const startCandle = findLastCloseOnOrBefore(candles, targetSec) || earliestCandle;
   const startPrice = startCandle.close;
-  const startDateStr = new Date(toUnixSec(startCandle.time) * 1000).toISOString().split("T")[0];
+  const startDateStr = targetDate.toISOString().split("T")[0];
 
   // 1. Lump Sum
   const lumpShares = startPrice > 0 ? amount / startPrice : 0;
@@ -1020,17 +959,35 @@ export function calculateInvestedEarlier(
 }
 
 /**
- * Formats market capitalization into plain English words (e.g. "$4.92 trillion").
+ * Formats market capitalization into plain English words (e.g. "$4.92 trillion" or "₦22.32 trillion").
  */
-export function formatMarketCapWords(capMillions: number | null): string {
-  if (capMillions === null || isNaN(capMillions) || capMillions <= 0) return "unavailable";
-  if (capMillions >= 1000000) {
-    return `$${(capMillions / 1000000).toFixed(2)} trillion`;
+export function formatMarketCapWords(
+  cap: number | null,
+  market: Market = "US"
+): string {
+  if (cap === null || isNaN(cap) || cap <= 0) return "unavailable";
+
+  if (market === "NG") {
+    if (cap >= 1_000_000_000_000) {
+      return `₦${(cap / 1_000_000_000_000).toFixed(2)} trillion`;
+    }
+    if (cap >= 1_000_000_000) {
+      return `₦${(cap / 1_000_000_000).toFixed(2)} billion`;
+    }
+    if (cap >= 1_000_000) {
+      return `₦${(cap / 1_000_000).toFixed(2)} million`;
+    }
+    return `₦${cap.toLocaleString()}`;
   }
-  if (capMillions >= 1000) {
-    return `$${(capMillions / 1000).toFixed(2)} billion`;
+
+  // US Equities (in Millions USD)
+  if (cap >= 1000000) {
+    return `$${(cap / 1000000).toFixed(2)} trillion`;
   }
-  return `$${capMillions.toFixed(2)} million`;
+  if (cap >= 1000) {
+    return `$${(cap / 1000).toFixed(2)} billion`;
+  }
+  return `$${cap.toFixed(2)} million`;
 }
 
 /**
@@ -1416,43 +1373,28 @@ export function answerHowRisky(params: {
     changeYtdPercent,
   } = params;
 
-  if (market === "NG") {
-    const vol = getVolatility(candles, null, "NG");
-    const dropText =
-      vol.maxDrawdownPct !== null
-        ? `its deepest price drop over the past year was around ${vol.maxDrawdownPct}% from a peak.`
-        : "price history is compiling.";
-
-    const mText =
-      change1mPercent !== null && change1mPercent !== undefined
-        ? ` Over the past month, the share price has moved ${change1mPercent >= 0 ? "up" : "down"} ${Math.abs(change1mPercent).toFixed(1)}%.`
-        : "";
-
-    const ytdText =
-      changeYtdPercent !== null && changeYtdPercent !== undefined
-        ? ` Year-to-date, it has moved ${changeYtdPercent >= 0 ? "up" : "down"} ${Math.abs(changeYtdPercent).toFixed(1)}%.`
-        : "";
-
-    return `Price stability for ${companyName} (${symbol}) is rated as ${vol.label.toLowerCase()}. From the available closes, ${dropText}${mText}${ytdText} Days without a price change may be omitted from the feed. Past performance does not predict the future. Informational only. Not financial advice.`;
-  }
-
-  const vol = getVolatility(candles, beta);
-
-  let betaText = "tends to move closely alongside the overall market";
-  if (beta !== null) {
-    if (beta > 1.2) {
-      betaText = `tends to move a bit more than the overall market (Beta ${beta.toFixed(2)}), so price swings will feel wider`;
-    } else if (beta < 0.85) {
-      betaText = `tends to move a bit less than the overall market (Beta ${beta.toFixed(2)}), offering calmer price movement`;
-    }
-  }
+  const vol = getVolatility(candles, beta, market);
 
   const dropText =
     vol.maxDrawdownPct !== null
-      ? ` Over the historical data analyzed, its deepest single price drop was around ${vol.maxDrawdownPct}%.`
+      ? `its deepest peak-to-trough drop over the past year was around ${vol.maxDrawdownPct.toFixed(1)}%.`
+      : "price history over the past year is compiling.";
+
+  const mText =
+    change1mPercent !== null && change1mPercent !== undefined
+      ? ` Over the past month, the share price has moved ${change1mPercent >= 0 ? "up" : "down"} ${Math.abs(change1mPercent).toFixed(1)}%.`
       : "";
 
-  return `Risk for ${companyName} (${symbol}) is rated as ${vol.label.toLowerCase()}. The stock ${betaText}.${dropText} Stock prices fluctuate with economic news and company performance. Past performance does not predict the future. Informational only. Not financial advice.`;
+  const ytdText =
+    changeYtdPercent !== null && changeYtdPercent !== undefined
+      ? ` Year-to-date, it has moved ${changeYtdPercent >= 0 ? "up" : "down"} ${Math.abs(changeYtdPercent).toFixed(1)}%.`
+      : "";
+
+  if (market === "NG") {
+    return `Price stability for ${companyName} (${symbol}) is rated as ${vol.label.toLowerCase()}. From the available closes, ${dropText}${mText}${ytdText} Days without a price change may be omitted from the feed. Past performance does not predict the future. Informational only. Not financial advice.`;
+  }
+
+  return `Price stability for ${companyName} (${symbol}) is rated as ${vol.label.toLowerCase()}. Over the past year, ${dropText}${mText}${ytdText} Stock prices fluctuate with economic news and company performance. Past performance does not predict the future. Informational only. Not financial advice.`;
 }
 
 /**
@@ -1608,19 +1550,27 @@ export interface CompareSummaryOutput {
 
 /**
  * Calculates 1-year percentage return from cached daily candles.
+ * Shared rule: start date = latest date minus 1 year; start price = last known close on or before that date.
  */
 export function calculate1YearReturn(
   candles: CandleDataPoint[],
-  currentPrice: number
+  currentPrice?: number
 ): number | null {
-  if (!candles || candles.length < 20) return null;
-  const nowSec = Math.floor(Date.now() / 1000);
-  const oneYearAgoSec = nowSec - 365 * 86400;
+  if (!candles || candles.length < 2) return null;
 
-  const startCandle = findCandleOnOrAfter(candles, oneYearAgoSec);
+  const latestCandle = candles[candles.length - 1];
+  const latestSec = toUnixSec(latestCandle.time);
+  const latestDateStr = toDateKey(latestSec);
+  const [y, m, d] = latestDateStr.split("-").map(Number);
+
+  const targetStartDateStr = `${y - 1}-${String(m).padStart(2, "0")}-${String(d).padStart(2, "0")}`;
+  const targetStartSec = Math.floor(new Date(`${targetStartDateStr}T23:59:59Z`).getTime() / 1000);
+
+  const startCandle = findLastCloseOnOrBefore(candles, targetStartSec);
   if (!startCandle || startCandle.close <= 0) return null;
 
-  const returnPct = ((currentPrice - startCandle.close) / startCandle.close) * 100;
+  const endPrice = currentPrice && currentPrice > 0 ? currentPrice : latestCandle.close;
+  const returnPct = ((endPrice - startCandle.close) / startCandle.close) * 100;
   return +returnPct.toFixed(1);
 }
 
@@ -1637,8 +1587,10 @@ function toDateKey(time: string | number): string {
 
 /**
  * Computes normalized 100-base comparison of two stock candle series over 1Y, 2Y, 3Y, or 5Y.
- * Uses the step-series rule: on each common date, uses the last known close on or before that date.
- * If trading histories differ, restricts to the overlapping period and flags truncation.
+ * Uses ONE shared start-date rule:
+ * - Start date = latest common date minus the period.
+ * - Each stock's start price = its last known close on or before that date.
+ * - Label the timeline with that date.
  */
 export function computeNormalizedComparison(
   candlesA: CandleDataPoint[],
@@ -1649,10 +1601,9 @@ export function computeNormalizedComparison(
   isCrossMarket: boolean = false
 ): NormalizedComparisonResult {
   const targetYears = range === "1Y" ? 1 : range === "2Y" ? 2 : range === "3Y" ? 3 : 5;
-  const nowSec = Math.floor(Date.now() / 1000);
-  const targetStartSec = nowSec - Math.round(targetYears * 365.25 * 86400);
 
   if (!candlesA.length || !candlesB.length) {
+    const today = new Date().toISOString().slice(0, 10);
     return {
       range,
       data: [],
@@ -1660,61 +1611,40 @@ export function computeNormalizedComparison(
       startPriceB: 0,
       currentReturnA: 0,
       currentReturnB: 0,
-      startDate: new Date(targetStartSec * 1000).toISOString().slice(0, 10),
-      endDate: new Date().toISOString().slice(0, 10),
+      startDate: today,
+      endDate: today,
       overlappingYears: 0,
       isTruncated: false,
       isCrossMarket,
     };
   }
 
-  // Earliest available candle times
-  const earliestASec = toUnixSec(candlesA[0].time);
-  const earliestBSec = toUnixSec(candlesB[0].time);
-  const earliestMutualSec = Math.max(earliestASec, earliestBSec);
+  // 1. Latest common date across both series
+  const latestCandleA = candlesA[candlesA.length - 1];
+  const latestCandleB = candlesB[candlesB.length - 1];
+  const latestDateStrA = toDateKey(latestCandleA.time);
+  const latestDateStrB = toDateKey(latestCandleB.time);
+  const latestCommonDateStr = latestDateStrA < latestDateStrB ? latestDateStrA : latestDateStrB;
+  const latestCommonSec = Math.floor(new Date(`${latestCommonDateStr}T23:59:59Z`).getTime() / 1000);
 
-  // Effective start timestamp is the later of targetStartSec and mutual earliest
-  const effectiveStartSec = Math.max(targetStartSec, earliestMutualSec);
-  const isTruncated = effectiveStartSec > targetStartSec + 14 * 86400; // >2 weeks difference
+  // 2. Target start date = latest common date minus period
+  const [ey, em, ed] = latestCommonDateStr.split("-").map(Number);
+  const targetStartDateStr = `${ey - targetYears}-${String(em).padStart(2, "0")}-${String(ed).padStart(2, "0")}`;
+  const targetStartSec = Math.floor(new Date(`${targetStartDateStr}T23:59:59Z`).getTime() / 1000);
 
-  // Gather all unique date keys across both series that are >= effectiveStartSec
-  const dateSet = new Set<string>();
-  for (const c of candlesA) {
-    if (toUnixSec(c.time) >= effectiveStartSec) {
-      dateSet.add(toDateKey(c.time));
-    }
-  }
-  for (const c of candlesB) {
-    if (toUnixSec(c.time) >= effectiveStartSec) {
-      dateSet.add(toDateKey(c.time));
-    }
-  }
+  // Earliest available mutual date
+  const earliestSecA = toUnixSec(candlesA[0].time);
+  const earliestSecB = toUnixSec(candlesB[0].time);
+  const earliestMutualSec = Math.max(earliestSecA, earliestSecB);
+  const earliestMutualDateStr = toDateKey(earliestMutualSec);
 
-  const sortedDates = Array.from(dateSet).sort();
+  const isTruncated = earliestMutualDateStr > targetStartDateStr;
+  const effectiveStartDateStr = isTruncated ? earliestMutualDateStr : targetStartDateStr;
+  const effectiveStartSec = isTruncated ? earliestMutualSec : targetStartSec;
 
-  if (sortedDates.length < 2) {
-    return {
-      range,
-      data: [],
-      startPriceA: 0,
-      startPriceB: 0,
-      currentReturnA: 0,
-      currentReturnB: 0,
-      startDate: new Date(effectiveStartSec * 1000).toISOString().slice(0, 10),
-      endDate: new Date().toISOString().slice(0, 10),
-      overlappingYears: 0,
-      isTruncated,
-      isCrossMarket,
-    };
-  }
-
-  // First common date
-  const firstDate = sortedDates[0];
-  const firstDateSec = Math.floor(new Date(`${firstDate}T23:59:59Z`).getTime() / 1000);
-
-  // Step-series rule: LAST KNOWN CLOSE ON OR BEFORE that date
-  const startCandleA = findLastCloseOnOrBefore(candlesA, firstDateSec) || candlesA[0];
-  const startCandleB = findLastCloseOnOrBefore(candlesB, firstDateSec) || candlesB[0];
+  // 3. Each stock's start price = its last known close on or before that date
+  const startCandleA = findLastCloseOnOrBefore(candlesA, effectiveStartSec) || candlesA[0];
+  const startCandleB = findLastCloseOnOrBefore(candlesB, effectiveStartSec) || candlesB[0];
 
   const startPriceA = startCandleA.close;
   const startPriceB = startCandleB.close;
@@ -1727,13 +1657,31 @@ export function computeNormalizedComparison(
       startPriceB: 0,
       currentReturnA: 0,
       currentReturnB: 0,
-      startDate: firstDate,
-      endDate: sortedDates[sortedDates.length - 1],
+      startDate: effectiveStartDateStr,
+      endDate: latestCommonDateStr,
       overlappingYears: 0,
       isTruncated,
       isCrossMarket,
     };
   }
+
+  // 4. Gather dates: include effectiveStartDateStr, plus all unique trading dates up to latestCommonDateStr
+  const dateSet = new Set<string>();
+  dateSet.add(effectiveStartDateStr);
+  for (const c of candlesA) {
+    const k = toDateKey(c.time);
+    if (k >= effectiveStartDateStr && k <= latestCommonDateStr) {
+      dateSet.add(k);
+    }
+  }
+  for (const c of candlesB) {
+    const k = toDateKey(c.time);
+    if (k >= effectiveStartDateStr && k <= latestCommonDateStr) {
+      dateSet.add(k);
+    }
+  }
+
+  const sortedDates = Array.from(dateSet).sort();
 
   const aligned: Array<{
     time: string;
@@ -1742,6 +1690,14 @@ export function computeNormalizedComparison(
   }> = [];
 
   for (const d of sortedDates) {
+    if (d === effectiveStartDateStr) {
+      aligned.push({
+        time: d,
+        closeA: startPriceA,
+        closeB: startPriceB,
+      });
+      continue;
+    }
     const dSec = Math.floor(new Date(`${d}T23:59:59Z`).getTime() / 1000);
     const cA = findLastCloseOnOrBefore(candlesA, dSec);
     const cB = findLastCloseOnOrBefore(candlesB, dSec);
@@ -1755,11 +1711,12 @@ export function computeNormalizedComparison(
     });
   }
 
-  const lastPriceA = aligned[aligned.length - 1].closeA;
-  const lastPriceB = aligned[aligned.length - 1].closeB;
+  // End price is last close on or before latestCommonDateStr
+  const endCandleA = findLastCloseOnOrBefore(candlesA, latestCommonSec) || latestCandleA;
+  const endCandleB = findLastCloseOnOrBefore(candlesB, latestCommonSec) || latestCandleB;
 
-  const currentReturnA = +(((lastPriceA - startPriceA) / startPriceA) * 100).toFixed(1);
-  const currentReturnB = +(((lastPriceB - startPriceB) / startPriceB) * 100).toFixed(1);
+  const currentReturnA = +(((endCandleA.close - startPriceA) / startPriceA) * 100).toFixed(1);
+  const currentReturnB = +(((endCandleB.close - startPriceB) / startPriceB) * 100).toFixed(1);
 
   // Normalize all points to 100 base
   const data: NormalizedDataPoint[] = aligned.map((pt) => ({
@@ -1770,14 +1727,12 @@ export function computeNormalizedComparison(
     priceB: +pt.closeB.toFixed(2),
   }));
 
-  const startDate = aligned[0].time;
-  const endDate = aligned[aligned.length - 1].time;
-  const daysDiff = (new Date(endDate).getTime() - new Date(startDate).getTime()) / (86400 * 1000);
+  const daysDiff = (new Date(latestCommonDateStr).getTime() - new Date(effectiveStartDateStr).getTime()) / (86400 * 1000);
   const overlappingYears = +(daysDiff / 365.25).toFixed(1);
 
   let truncationNotice: string | undefined;
   if (isTruncated) {
-    const shorterStockName = earliestASec > earliestBSec ? nameA : nameB;
+    const shorterStockName = earliestSecA > earliestSecB ? nameA : nameB;
     truncationNotice = `Compared over the past ${overlappingYears} years (earliest overlapping data since ${shorterStockName} began trading).`;
   }
 
@@ -1788,8 +1743,8 @@ export function computeNormalizedComparison(
     startPriceB,
     currentReturnA,
     currentReturnB,
-    startDate,
-    endDate,
+    startDate: effectiveStartDateStr,
+    endDate: latestCommonDateStr,
     overlappingYears,
     isTruncated,
     truncationNotice,
@@ -1799,7 +1754,7 @@ export function computeNormalizedComparison(
 
 /**
  * Builds a code-computed plain-language "Quick comparison" without any Gemini calls.
- * Focuses on trade-offs and profile differences. Never declares a winner.
+ * Focuses on key differences and profile characteristics. Never declares a winner.
  * Accommodates US, NG, and cross-market comparisons.
  */
 export function buildQuickComparison(
@@ -1811,33 +1766,43 @@ export function buildQuickComparison(
   const isCrossMarket = stockA.market !== stockB.market;
 
   // 1. Summary sentences
-  const sizeDiff =
-    stockA.companySizeWords !== stockB.companySizeWords
+  const sizeDiff = isCrossMarket
+    ? "Because these companies trade on different exchanges with distinct currencies, company sizes and market values are not compared across markets."
+    : stockA.companySizeWords && stockB.companySizeWords && stockA.companySizeWords !== stockB.companySizeWords
       ? `${nameA} (${symA}) is valued as a ${stockA.companySizeWords.toLowerCase()}, while ${nameB} (${symB}) is a ${stockB.companySizeWords.toLowerCase()}.`
       : `Both ${nameA} and ${nameB} operate as established public companies.`;
 
   const returnDiff =
     stockA.return1Y !== null && stockB.return1Y !== null
-      ? ` Over the past year, ${nameA} returned ${stockA.return1Y >= 0 ? "+" : ""}${stockA.return1Y}%, while ${nameB} returned ${stockB.return1Y >= 0 ? "+" : ""}${stockB.return1Y}%.`
+      ? ` Over the past year, ${nameA} returned ${stockA.return1Y >= 0 ? "+" : ""}${stockA.return1Y.toFixed(1)}%, while ${nameB} returned ${stockB.return1Y >= 0 ? "+" : ""}${stockB.return1Y.toFixed(1)}%.`
       : "";
 
   const crossNotice = isCrossMarket
     ? " Currencies differ and exchange-rate changes are not included."
     : "";
 
-  const summary = `${sizeDiff}${returnDiff}${crossNotice} Each company presents distinct financial trade-offs depending on whether you seek cash payouts, lower volatility, or business scale.`;
+  const summary = `${sizeDiff}${returnDiff}${crossNotice} Each company presents distinct financial characteristics in cash payouts, price volatility, and operating focus.`;
 
-  // 2. Specific trade-offs
+  // 2. Specific key differences
   const tradeOffs: string[] = [];
 
-  // Sector trade-off
-  if (stockA.sector && stockB.sector && stockA.sector !== stockB.sector) {
+  // Company size (only if same market)
+  if (!isCrossMarket && stockA.companySizeWords && stockB.companySizeWords && stockA.companySizeWords !== stockB.companySizeWords) {
     tradeOffs.push(
-      `Sector: ${nameA} operates in ${stockA.sector}, whereas ${nameB} operates in ${stockB.sector}.`
+      `Company Size: ${nameA} is valued as a ${stockA.companySizeWords.toLowerCase()}, while ${nameB} is valued as a ${stockB.companySizeWords.toLowerCase()}.`
     );
   }
 
-  // Dividend trade-off
+  // Sector difference in sentence case
+  const sectorA = toSentenceCase(stockA.sector);
+  const sectorB = toSentenceCase(stockB.sector);
+  if (sectorA && sectorB && sectorA !== sectorB) {
+    tradeOffs.push(
+      `Sector: ${nameA} operates in ${sectorA}, whereas ${nameB} operates in ${sectorB}.`
+    );
+  }
+
+  // Dividend difference
   const paysA = (stockA.dividendYield || 0) > 0;
   const paysB = (stockB.dividendYield || 0) > 0;
   const hasDivInfoA = stockA.market !== "NG";
@@ -1845,7 +1810,7 @@ export function buildQuickComparison(
 
   if (!hasDivInfoA || !hasDivInfoB) {
     tradeOffs.push(
-      `Cash Dividends: Dividend yield data for Nigerian stocks is not available on the free data plan.`
+      `Cash Dividends: Dividend yield records for Nigerian stocks are not available on the free data plan.`
     );
   } else if (paysA && !paysB) {
     tradeOffs.push(
@@ -1857,7 +1822,7 @@ export function buildQuickComparison(
     );
   } else if (paysA && paysB) {
     tradeOffs.push(
-      `Dividends: Both pay cash dividends—${nameA} yields about ${stockA.dividendYield?.toFixed(2)}% compared to ${stockB.dividendYield?.toFixed(2)}% for ${nameB}.`
+      `Dividends: Both pay cash dividends—${nameA} yields about ${(stockA.dividendYield || 0).toFixed(1)}% compared to ${(stockB.dividendYield || 0).toFixed(1)}% for ${nameB}.`
     );
   } else {
     tradeOffs.push(
@@ -1865,20 +1830,22 @@ export function buildQuickComparison(
     );
   }
 
-  // Volatility trade-off
+  // Volatility difference
+  const dropTextA = typeof stockA.maxDrawdownPct === "number" ? ` (-${stockA.maxDrawdownPct.toFixed(1)}% dip over past year)` : "";
+  const dropTextB = typeof stockB.maxDrawdownPct === "number" ? ` (-${stockB.maxDrawdownPct.toFixed(1)}% dip over past year)` : "";
   tradeOffs.push(
-    `Ups & Downs: ${nameA}'s price movement is rated as ${stockA.upsAndDownsLabel.toLowerCase()}, while ${nameB} is rated as ${stockB.upsAndDownsLabel.toLowerCase()}.`
+    `Ups & Downs: ${nameA}'s price movement is rated as ${stockA.upsAndDownsLabel.toLowerCase()}${dropTextA}, while ${nameB} is rated as ${stockB.upsAndDownsLabel.toLowerCase()}${dropTextB}.`
   );
 
-  // Price position trade-off
+  // Price position
   tradeOffs.push(
     `Yearly Corridor: ${nameA} is ${stockA.pricePositionLabel.toLowerCase()}, while ${nameB} is ${stockB.pricePositionLabel.toLowerCase()}.`
   );
 
-  // 3. Balanced Takeaway
+  // 3. Balanced Takeaway - do not phrase as a choice between the two
   const takeaway = isCrossMarket
     ? "Because these companies trade on different exchanges with distinct currencies, compare their relative percentage growth and volatility rather than nominal share prices."
-    : "Neither stock is universally 'better'—investors often weigh dividend cash flow against reinvestment and growth momentum.";
+    : "Both stocks reflect different business models and risk profiles, with distinct approaches to reinvesting earnings versus paying regular cash dividends.";
 
   const disclaimer = isCrossMarket
     ? "Informational only. Not financial advice. Currencies differ and exchange-rate changes are not included. Past performance does not predict the future."

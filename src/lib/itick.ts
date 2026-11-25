@@ -19,6 +19,7 @@
 import { getSupabaseAdmin } from "@/lib/supabase";
 import { getItickApiKey, getItickBaseUrl } from "@/lib/env";
 import { getNgxCompany, formatNgxDate } from "@/lib/ngx";
+import { fetchWithCircuitBreaker } from "@/lib/circuit-breaker";
 import type { CandleDataPoint, TimeRange, HistoricalCandlesResponse } from "@/types/stock";
 
 export interface ItickRawBar {
@@ -116,7 +117,7 @@ function getDevSampleCandles(symbol: string): CandleDataPoint[] {
 
   if (clean === "DANGCEM") {
     basePrice = 1323;
-    dipFactor = 0.112; // ~11.2% dip (Calm)
+    dipFactor = 0.245; // ~24.5% dip (Moderate)
   } else if (clean === "MTNN") {
     basePrice = 260;
     dipFactor = 0.22; // ~22% dip (Moderate)
@@ -411,16 +412,13 @@ async function fetchItickDirect(symbol: string): Promise<NgxHistoryEnvelope> {
 
   const url = `${baseUrl}/stock/kline?region=NG&code=${encodeURIComponent(clean)}&kType=8&limit=1300`;
 
-  const controller = new AbortController();
-  const timeoutId = setTimeout(() => controller.abort(), 15_000);
-
   try {
-    const res = await fetch(url, {
+    const res = await fetchWithCircuitBreaker(url, {
       headers: {
         token: apiKey,
         Accept: "application/json",
       },
-      signal: controller.signal,
+      timeoutMs: 3000,
     });
 
     if (!res.ok) {
@@ -464,9 +462,25 @@ async function fetchItickDirect(symbol: string): Promise<NgxHistoryEnvelope> {
     await writeSupabaseHistory(envelope);
 
     return envelope;
-  } finally {
-    clearTimeout(timeoutId);
+  } catch (err) {
+    throw err;
   }
+}
+
+/**
+ * Retrieves stored history without triggering a cold fetch or background refresh.
+ * Used for checking cache age.
+ */
+export async function getStoredNgxHistory(symbol: string): Promise<NgxHistoryEnvelope | null> {
+  const clean = symbol.trim().toUpperCase();
+  let cached = state.cache.get(clean) || null;
+  if (!cached) {
+    cached = await readSupabaseHistory(clean);
+    if (cached) {
+      state.cache.set(clean, cached);
+    }
+  }
+  return cached;
 }
 
 /**
