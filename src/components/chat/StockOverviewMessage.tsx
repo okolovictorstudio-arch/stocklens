@@ -11,10 +11,12 @@ import { Button } from "@/components/ui/button";
 import { cleanCompanyName } from "@/lib/utils";
 import type { StockDetailsResponse } from "@/app/api/stock/route";
 import type { ChatActionType } from "@/types/chat";
+import type { Market } from "@/types/stock";
 
 interface StockOverviewMessageProps {
   symbol: string;
   companyName: string;
+  market?: Market;
   onSelectQuestion?: (question: string, actionType?: ChatActionType) => void;
   onDataLoaded?: (data: StockDetailsResponse) => void;
 }
@@ -34,6 +36,7 @@ export const QUICK_QUESTIONS: Array<{
 export function StockOverviewMessage({
   symbol,
   companyName,
+  market,
   onSelectQuestion,
   onDataLoaded,
 }: StockOverviewMessageProps) {
@@ -49,7 +52,10 @@ export function StockOverviewMessage({
       setErrorMsg(null);
 
       try {
-        const res = await fetch(`/api/stock?symbol=${encodeURIComponent(symbol)}`);
+        const queryParams = new URLSearchParams({ symbol });
+        if (market) queryParams.set("market", market);
+
+        const res = await fetch(`/api/stock?${queryParams.toString()}`);
         if (!res.ok) {
           const errData = await res.json().catch(() => ({}));
           throw new Error(errData.error || `Unable to load data for ${symbol}.`);
@@ -80,7 +86,7 @@ export function StockOverviewMessage({
     return () => {
       isCancelled = true;
     };
-  }, [symbol, retryCount, onDataLoaded]);
+  }, [symbol, market, retryCount, onDataLoaded]);
 
   if (isLoading) {
     return (
@@ -149,6 +155,8 @@ export function StockOverviewMessage({
     );
   }
 
+  const isNG = data.market === "NG";
+
   return (
     <div className="w-full space-y-6">
       {/* 1. At-A-Glance Card (Top of every stock answer) */}
@@ -156,7 +164,7 @@ export function StockOverviewMessage({
         quote={data.quote}
         profile={data.profile}
         fundamentals={data.fundamentals}
-        candles={data.candles}
+        candles={data.allCandles || data.candles}
       />
 
       {/* 2. Price Chart with Time Ranges & Hidden-By-Default Advanced Tools */}
@@ -166,10 +174,12 @@ export function StockOverviewMessage({
         initialCandles={data.candles}
         basePrice={data.quote.currentPrice}
         initialErrorMessage={data.candlesErrorMessage}
+        market={data.market}
+        lastUpdated={data.candlesLastUpdated}
       />
 
       {/* 3. Plain-Language AI Explanation */}
-      <AIAnalysisCard symbol={data.symbol} />
+      <AIAnalysisCard symbol={data.symbol} market={data.market} />
 
       {/* 4. Quick-Question Chips / Buttons Under Explanation */}
       <div className="rounded-2xl border border-border/70 bg-card/60 p-4 sm:p-5 space-y-3">
@@ -179,7 +189,17 @@ export function StockOverviewMessage({
         </div>
 
         <div className="flex flex-wrap gap-2.5">
-          {QUICK_QUESTIONS.map((q, idx) => (
+          {[
+            { text: "Is this company doing well?", actionType: "follow_up" as const },
+            { text: "Is the price high or low right now?", actionType: "follow_up" as const },
+            { text: "How risky is it?", actionType: "follow_up" as const },
+            {
+              text: isNG ? "What if I'd invested ₦100,000 earlier?" : "What if I'd invested $100 earlier?",
+              actionType: "invested_earlier" as const,
+            },
+            { text: "Does it pay dividends?", actionType: "follow_up" as const },
+            { text: "Compare with another stock", actionType: "compare" as const },
+          ].map((q, idx) => (
             <button
               key={idx}
               type="button"
@@ -192,11 +212,13 @@ export function StockOverviewMessage({
         </div>
       </div>
 
-      {/* 5. Verified Fundamentals Grid with Beginner Analogies */}
-      <FundamentalsGrid
-        fundamentals={data.fundamentals}
-        currentPrice={data.quote.currentPrice}
-      />
+      {/* 5. Verified Fundamentals Grid (Hidden for NGX stocks where P/E, EPS, dividends are not available) */}
+      {!isNG && (
+        <FundamentalsGrid
+          fundamentals={data.fundamentals}
+          currentPrice={data.quote.currentPrice}
+        />
+      )}
     </div>
   );
 }

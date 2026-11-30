@@ -3,19 +3,24 @@
 import * as React from "react";
 import { Search, Loader2, Sparkles, AlertCircle, X } from "lucide-react";
 import { cleanCompanyName } from "@/lib/utils";
-import type { SearchResultItem } from "@/types/stock";
+import type { SearchResultItem, Market } from "@/types/stock";
 
 interface ChatEmptyStateProps {
-  onSelectStock: (symbol: string, companyName: string) => void;
+  onSelectStock: (symbol: string, companyName: string, chatId?: string, market?: Market) => void;
 }
 
-const POPULAR_STOCKS = [
-  { name: "Apple", symbol: "AAPL", highlight: "iPhone and Mac" },
-  { name: "Microsoft", symbol: "MSFT", highlight: "Windows and Office" },
-  { name: "Nvidia", symbol: "NVDA", highlight: "AI chips" },
-  { name: "Tesla", symbol: "TSLA", highlight: "Electric cars" },
-  { name: "Amazon", symbol: "AMZN", highlight: "Online shopping" },
-  { name: "Google", symbol: "GOOGL", highlight: "Search and Android" },
+const POPULAR_STOCKS: Array<{
+  name: string;
+  symbol: string;
+  market: Market;
+  highlight: string;
+}> = [
+  { name: "Apple", symbol: "AAPL", market: "US", highlight: "iPhone and Mac" },
+  { name: "Microsoft", symbol: "MSFT", market: "US", highlight: "Windows and Office" },
+  { name: "Nvidia", symbol: "NVDA", market: "US", highlight: "AI chips" },
+  { name: "Dangote Cement", symbol: "DANGCEM", market: "NG", highlight: "Building materials (NGX)" },
+  { name: "MTN Nigeria", symbol: "MTNN", market: "NG", highlight: "Telecommunications (NGX)" },
+  { name: "Zenith Bank", symbol: "ZENITHBANK", market: "NG", highlight: "Commercial banking (NGX)" },
 ];
 
 export function ChatEmptyState({ onSelectStock }: ChatEmptyStateProps) {
@@ -72,10 +77,10 @@ export function ChatEmptyState({ onSelectStock }: ChatEmptyStateProps) {
     return () => document.removeEventListener("mousedown", handleClickOutside);
   }, []);
 
-  const handleSelect = (symbol: string, companyName: string) => {
+  const handleSelect = (symbol: string, companyName: string, market?: Market) => {
     setIsOpen(false);
     setQuery("");
-    onSelectStock(symbol.toUpperCase(), cleanCompanyName(companyName || symbol));
+    onSelectStock(symbol.toUpperCase(), cleanCompanyName(companyName || symbol), undefined, market);
   };
 
   const handleKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
@@ -97,7 +102,7 @@ export function ChatEmptyState({ onSelectStock }: ChatEmptyStateProps) {
       e.preventDefault();
       if (selectedIndex >= 0 && selectedIndex < results.length) {
         const item = results[selectedIndex];
-        handleSelect(item.symbol, cleanCompanyName(item.description || item.symbol));
+        handleSelect(item.symbol, cleanCompanyName(item.description || item.symbol), item.market);
       } else if (query.trim()) {
         handleSelect(query.trim(), query.trim());
       }
@@ -123,7 +128,7 @@ export function ChatEmptyState({ onSelectStock }: ChatEmptyStateProps) {
           className="text-sm sm:text-lg text-muted-foreground leading-relaxed max-w-lg mx-auto text-balance"
           style={{ textWrap: "balance" }}
         >
-          Search any company or ticker. We&apos;ll explain the price, numbers, and trends in plain English—no Wall Street jargon.
+          Search any US or Nigerian stock. We&apos;ll explain the price, numbers, and trends in plain English—no Wall Street jargon.
         </p>
       </div>
 
@@ -151,7 +156,7 @@ export function ChatEmptyState({ onSelectStock }: ChatEmptyStateProps) {
               if (query.trim() && results.length > 0) setIsOpen(true);
             }}
             onKeyDown={handleKeyDown}
-            placeholder="Search a company or ticker"
+            placeholder="Search US or Nigerian stock (e.g. AAPL, DANGCEM)..."
             className="w-full pl-12 pr-12 h-13 sm:h-14 bg-transparent text-base text-foreground placeholder:text-muted-foreground/70 outline-none rounded-2xl"
           />
           <div className="absolute right-2 flex items-center">
@@ -175,18 +180,19 @@ export function ChatEmptyState({ onSelectStock }: ChatEmptyStateProps) {
           </div>
         </div>
 
-        {/* Autocomplete Dropdown - Company name first, ticker second */}
+        {/* Autocomplete Dropdown - Company name first, ticker second, small market badge */}
         {isOpen && query.trim() && (
           <div className="absolute top-full left-0 right-0 mt-2 z-50 rounded-2xl border border-border bg-popover/98 backdrop-blur-md p-2 shadow-xl animate-in fade-in-0 zoom-in-95">
             {results.length > 0 ? (
               <ul className="max-h-72 overflow-y-auto space-y-1">
                 {results.map((item, idx) => {
                   const isSelected = idx === selectedIndex;
+                  const isNG = item.market === "NG";
                   return (
-                    <li key={item.symbol}>
+                    <li key={`${item.market || "US"}-${item.symbol}`}>
                       <button
                         type="button"
-                        onClick={() => handleSelect(item.symbol, item.description || item.symbol)}
+                        onClick={() => handleSelect(item.symbol, item.description || item.symbol, item.market)}
                         onMouseEnter={() => setSelectedIndex(idx)}
                         className={`w-full flex min-h-[48px] items-center justify-between gap-3 px-3.5 py-2.5 rounded-xl text-left transition-colors cursor-pointer ${
                           isSelected
@@ -199,11 +205,16 @@ export function ChatEmptyState({ onSelectStock }: ChatEmptyStateProps) {
                           <div className="font-semibold text-foreground text-base truncate">
                             {cleanCompanyName(item.description || item.symbol)}
                           </div>
-                          {/* Ticker Second */}
+                          {/* Ticker Second with Small Market Badge */}
                           <div className="text-sm text-muted-foreground flex items-center gap-2 font-mono">
+                            <span className={`inline-flex items-center px-1.5 py-0.5 rounded text-[11px] font-bold ${
+                              isNG
+                                ? "bg-emerald-500/15 text-emerald-700 dark:text-emerald-400 border border-emerald-500/30"
+                                : "bg-sky-500/15 text-sky-700 dark:text-sky-400 border border-sky-500/30"
+                            }`}>
+                              {isNG ? "NGX" : "US"}
+                            </span>
                             <span>{item.symbol}</span>
-                            <span>•</span>
-                            <span className="text-sm font-sans">US Common Stock</span>
                           </div>
                         </div>
                         <span className="text-sm font-mono text-muted-foreground/80 shrink-0 uppercase border border-border px-2 py-0.5 rounded-md">
@@ -220,10 +231,10 @@ export function ChatEmptyState({ onSelectStock }: ChatEmptyStateProps) {
                   <AlertCircle className="size-5" />
                 </div>
                 <p className="text-base font-medium text-foreground">
-                  No US stocks found for &quot;{query}&quot;
+                  No stocks found for &quot;{query}&quot;
                 </p>
                 <p className="text-sm text-muted-foreground mt-1">
-                  Try typing the company name (like Apple) or ticker symbol (like AAPL).
+                  Try typing the company name (like Dangote Cement or Apple) or ticker symbol (like DANGCEM, AAPL).
                 </p>
               </div>
             ) : null}
@@ -231,33 +242,43 @@ export function ChatEmptyState({ onSelectStock }: ChatEmptyStateProps) {
         )}
       </div>
 
-      {/* 6 Popular Stock Chips (min 44x44px tap targets, 2 cols on mobile, 3 cols from md) */}
+      {/* Popular Stock Chips (min 44x44px tap targets, 2 cols on mobile, 3 cols from md) */}
       <div className="w-full space-y-2.5 sm:space-y-3">
         <p className="text-xs sm:text-sm font-semibold text-muted-foreground uppercase tracking-wider">
           Or tap a popular company to start:
         </p>
 
         <div className="grid grid-cols-2 md:grid-cols-3 gap-2 sm:gap-3 w-full">
-          {POPULAR_STOCKS.map((stock) => (
-            <button
-              key={stock.symbol}
-              type="button"
-              onClick={() => handleSelect(stock.symbol, stock.name)}
-              className="flex min-h-[48px] sm:min-h-[56px] items-center justify-between gap-2 sm:gap-3 rounded-xl border border-border/80 bg-card px-3 sm:px-4 py-2.5 sm:py-3 text-left transition-all hover:border-foreground/30 hover:bg-muted/50 active:scale-[0.98] cursor-pointer shadow-2xs group"
-            >
-              <div className="overflow-hidden">
-                <div className="font-semibold text-sm sm:text-base text-foreground group-hover:underline truncate">
-                  {stock.name}
+          {POPULAR_STOCKS.map((stock) => {
+            const isNG = stock.market === "NG";
+            return (
+              <button
+                key={`${stock.market}-${stock.symbol}`}
+                type="button"
+                onClick={() => handleSelect(stock.symbol, stock.name, stock.market)}
+                className="flex min-h-[48px] sm:min-h-[56px] items-center justify-between gap-2 sm:gap-3 rounded-xl border border-border/80 bg-card px-3 sm:px-4 py-2.5 sm:py-3 text-left transition-all hover:border-foreground/30 hover:bg-muted/50 active:scale-[0.98] cursor-pointer shadow-2xs group"
+              >
+                <div className="overflow-hidden">
+                  <div className="font-semibold text-sm sm:text-base text-foreground group-hover:underline truncate flex items-center gap-1.5">
+                    <span className="truncate">{stock.name}</span>
+                    <span className={`text-[10px] px-1 py-0.2 rounded font-mono font-bold shrink-0 ${
+                      isNG
+                        ? "bg-emerald-500/15 text-emerald-700 dark:text-emerald-400"
+                        : "bg-sky-500/15 text-sky-700 dark:text-sky-400"
+                    }`}>
+                      {isNG ? "NGX" : "US"}
+                    </span>
+                  </div>
+                  <div className="text-xs sm:text-sm text-muted-foreground truncate font-sans hidden sm:block">
+                    {stock.highlight}
+                  </div>
                 </div>
-                <div className="text-xs sm:text-sm text-muted-foreground truncate font-sans hidden sm:block">
-                  {stock.highlight}
-                </div>
-              </div>
-              <span className="text-xs sm:text-sm font-mono font-medium text-muted-foreground/80 shrink-0 bg-muted/80 px-1.5 sm:px-2 py-0.5 rounded-md">
-                {stock.symbol}
-              </span>
-            </button>
-          ))}
+                <span className="text-xs sm:text-sm font-mono font-medium text-muted-foreground/80 shrink-0 bg-muted/80 px-1.5 sm:px-2 py-0.5 rounded-md">
+                  {stock.symbol}
+                </span>
+              </button>
+            );
+          })}
         </div>
       </div>
     </div>

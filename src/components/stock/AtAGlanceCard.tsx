@@ -11,6 +11,7 @@ import {
   Compass,
   HelpCircle,
   Star,
+  Info,
 } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import {
@@ -22,6 +23,7 @@ import type { StockQuote, StockProfile, StockFundamentals, CandleDataPoint } fro
 import { computeAtAGlanceOverview } from "@/lib/analytics";
 import { cleanCompanyName } from "@/lib/utils";
 import { getOrCreateDeviceId } from "@/lib/device-id";
+import { formatNgxDate } from "@/lib/ngx";
 
 interface AtAGlanceCardProps {
   quote: StockQuote;
@@ -30,12 +32,25 @@ interface AtAGlanceCardProps {
   candles: CandleDataPoint[];
 }
 
+function formatPlainWordChange(pct: number | null | undefined, periodName: string): string {
+  if (pct === null || pct === undefined || isNaN(pct)) {
+    return `${periodName}: Data not available`;
+  }
+  const formatted = Math.abs(pct).toFixed(1);
+  if (pct > 0.05) return `${periodName}: Up ${formatted}%`;
+  if (pct < -0.05) return `${periodName}: Down ${formatted}%`;
+  return `${periodName}: Flat (0.0%)`;
+}
+
 export function AtAGlanceCard({
   quote,
   profile,
   fundamentals,
   candles,
 }: AtAGlanceCardProps) {
+  const market = quote.market || profile?.market || "US";
+  const isNG = market === "NG";
+  const currencySymbol = isNG ? "₦" : "$";
   const isPositive = quote.change >= 0;
   const companyName = cleanCompanyName(profile?.name || quote.symbol);
   const [isWatchlisted, setIsWatchlisted] = React.useState(false);
@@ -53,7 +68,12 @@ export function AtAGlanceCard({
         if (res.ok) {
           const json = await res.json();
           if (!isCancelled && Array.isArray(json.items)) {
-            setIsWatchlisted(json.items.some((i: { ticker: string }) => i.ticker === quote.symbol));
+            setIsWatchlisted(
+              json.items.some(
+                (i: { ticker: string; market?: string }) =>
+                  i.ticker === quote.symbol && (!i.market || i.market === market)
+              )
+            );
           }
         }
       } catch {
@@ -69,7 +89,7 @@ export function AtAGlanceCard({
       isCancelled = true;
       window.removeEventListener("stocklens_watchlist_updated", handleUpdate);
     };
-  }, [quote.symbol]);
+  }, [quote.symbol, market]);
 
   const handleToggleStar = async () => {
     const nextState = !isWatchlisted;
@@ -87,13 +107,17 @@ export function AtAGlanceCard({
           body: JSON.stringify({
             ticker: quote.symbol,
             companyName,
+            market,
           }),
         });
       } else {
-        await fetch(`/api/watchlist?ticker=${encodeURIComponent(quote.symbol)}`, {
-          method: "DELETE",
-          headers: { "x-device-id": deviceId },
-        });
+        await fetch(
+          `/api/watchlist?ticker=${encodeURIComponent(quote.symbol)}&market=${encodeURIComponent(market)}`,
+          {
+            method: "DELETE",
+            headers: { "x-device-id": deviceId },
+          }
+        );
       }
       window.dispatchEvent(new Event("stocklens_watchlist_updated"));
     } catch {
@@ -110,6 +134,7 @@ export function AtAGlanceCard({
       candles,
       beta: fundamentals.beta,
       dividendYield: fundamentals.dividendYield,
+      market,
     });
   }, [
     fundamentals.marketCap,
@@ -119,11 +144,23 @@ export function AtAGlanceCard({
     candles,
     fundamentals.beta,
     fundamentals.dividendYield,
+    market,
   ]);
+
+  const formatPrice = (val: number) => {
+    return `${currencySymbol}${val.toLocaleString(undefined, {
+      minimumFractionDigits: isNG ? 0 : 2,
+      maximumFractionDigits: 2,
+    })}`;
+  };
+
+  const closingDateText = isNG && quote.marketStatus === "closed"
+    ? formatNgxDate(quote.lastUpdated)
+    : "";
 
   return (
     <div className="rounded-2xl border border-border bg-card p-5 sm:p-6 shadow-2xs space-y-5">
-      {/* Top row: Company name first, ticker second, industry */}
+      {/* Top row: Company name first, ticker second, market classification */}
       <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3">
         <div>
           <div className="flex flex-wrap items-center gap-2.5">
@@ -133,6 +170,21 @@ export function AtAGlanceCard({
             <span className="font-mono text-sm font-semibold text-muted-foreground bg-muted px-2 py-0.5 rounded-md">
               {quote.symbol}
             </span>
+            <Badge
+              variant="outline"
+              className={`text-xs font-semibold ${
+                isNG
+                  ? "border-emerald-600/30 text-emerald-700 dark:text-emerald-400 bg-emerald-500/10"
+                  : "border-sky-600/30 text-sky-700 dark:text-sky-400 bg-sky-500/10"
+              }`}
+            >
+              {isNG ? "NGX" : "US"}
+            </Badge>
+            {isNG && (
+              <Badge variant="secondary" className="text-xs bg-amber-500/10 text-amber-700 dark:text-amber-400 border border-amber-500/20">
+                Delayed
+              </Badge>
+            )}
             <button
               type="button"
               onClick={handleToggleStar}
@@ -148,23 +200,43 @@ export function AtAGlanceCard({
             </button>
           </div>
 
-          <p className="mt-1 text-sm text-muted-foreground flex items-center gap-2">
+          <div className="mt-1 text-sm text-muted-foreground flex flex-wrap items-center gap-2">
             <Building2 className="size-4 shrink-0 text-muted-foreground/70" />
-            <span>{profile?.finnhubIndustry || "US Equities"}</span>
-            {profile?.exchange && (
+            {isNG ? (
               <>
-                <span className="text-muted-foreground/40">•</span>
-                <span>{profile.exchange}</span>
+                <span>{profile?.sector || "Nigerian Equities"}</span>
+                {profile?.subSector && (
+                  <>
+                    <span className="text-muted-foreground/40">•</span>
+                    <span>{profile.subSector}</span>
+                  </>
+                )}
+                {profile?.marketClassification && (
+                  <>
+                    <span className="text-muted-foreground/40">•</span>
+                    <span className="font-medium text-foreground">{profile.marketClassification}</span>
+                  </>
+                )}
+              </>
+            ) : (
+              <>
+                <span>{profile?.finnhubIndustry || "US Equities"}</span>
+                {profile?.exchange && (
+                  <>
+                    <span className="text-muted-foreground/40">•</span>
+                    <span>{profile.exchange}</span>
+                  </>
+                )}
               </>
             )}
-          </p>
+          </div>
         </div>
 
         {/* Current price and daily change */}
         <div className="flex flex-col sm:items-end">
           <div className="flex items-baseline gap-2.5 sm:text-right">
             <div className="text-2xl sm:text-3xl font-bold text-foreground font-sans tabular-nums">
-              ${quote.currentPrice.toFixed(2)}
+              {formatPrice(quote.currentPrice)}
             </div>
             <div
               className={`flex items-center gap-1 text-sm sm:text-base font-semibold font-sans tabular-nums ${
@@ -180,13 +252,15 @@ export function AtAGlanceCard({
               )}
               <span>
                 {isPositive ? "+" : ""}
-                {quote.change.toFixed(2)} ({isPositive ? "+" : ""}
+                {formatPrice(quote.change)} ({isPositive ? "+" : ""}
                 {quote.percentChange.toFixed(2)}%)
               </span>
             </div>
           </div>
           <div className="text-xs text-muted-foreground mt-0.5 font-medium">
-            {quote.marketStatus === "open" ? "Market open" : "Last closing price"}
+            {quote.marketStatus === "open"
+              ? "Market open"
+              : `Last closing price${closingDateText ? ` (${closingDateText})` : ""}`}
           </div>
         </div>
       </div>
@@ -227,7 +301,7 @@ export function AtAGlanceCard({
               <div className="text-base sm:text-lg font-bold text-foreground">
                 {overview.companySize.label}
               </div>
-              <span className="text-sm font-sans font-medium text-muted-foreground tabular-nums">
+              <span className="text-sm font-sans font-medium text-muted-foreground tabular-nums truncate max-w-[140px]">
                 {overview.companySize.formattedCap}
               </span>
             </div>
@@ -298,7 +372,7 @@ export function AtAGlanceCard({
               </div>
               {overview.volatility.maxDrawdownPct !== null ? (
                 <span className="text-sm font-sans font-medium text-muted-foreground tabular-nums">
-                  -{overview.volatility.maxDrawdownPct}% dip
+                  -{overview.volatility.maxDrawdownPct.toFixed(1)}% dip
                 </span>
               ) : overview.volatility.beta !== null ? (
                 <span className="text-sm font-sans font-medium text-muted-foreground tabular-nums">
@@ -338,12 +412,54 @@ export function AtAGlanceCard({
                 variant={overview.dividend.pays ? "default" : "secondary"}
                 className="text-xs font-medium"
               >
-                {overview.dividend.pays ? "Cash income" : "Growth focus"}
+                {isNG
+                  ? "Not available"
+                  : overview.dividend.pays
+                  ? "Cash income"
+                  : "Growth focus"}
               </Badge>
             </div>
           </div>
         </div>
       </div>
+
+      {/* For NGX Stocks: Plain Words Performance & Verified Exchange Facts */}
+      {isNG && (
+        <div className="rounded-xl border border-border/80 bg-muted/20 p-4 space-y-3">
+          <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+            <Info className="size-3.5 text-primary" />
+            <span>Recent Share Price Changes (Plain Words)</span>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 text-sm">
+            <div className="rounded-lg bg-background/80 p-2.5 border border-border/60">
+              <span className="font-medium text-foreground">
+                {formatPlainWordChange(fundamentals.change1mPercent, "Past Month")}
+              </span>
+            </div>
+            <div className="rounded-lg bg-background/80 p-2.5 border border-border/60">
+              <span className="font-medium text-foreground">
+                {formatPlainWordChange(fundamentals.changeYtdPercent, "Year to Date")}
+              </span>
+            </div>
+            <div className="rounded-lg bg-background/80 p-2.5 border border-border/60">
+              <span className="font-medium text-foreground">
+                {formatPlainWordChange(fundamentals.change52wPercent, "Past 52 Weeks")}
+              </span>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground pt-1 border-t border-border/40">
+            <span>
+              Classification: <strong className="text-foreground">{profile?.marketClassification || "Standard"}</strong>
+              {profile?.subSector && ` • Sub-sector: ${profile.subSector}`}
+            </span>
+            <span className="italic">
+              Nigerian data: NGN Market and iTick. Delayed.
+            </span>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

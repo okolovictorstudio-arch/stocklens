@@ -2,11 +2,13 @@ import { NextRequest, NextResponse } from "next/server";
 import { getSupabaseAdmin, extractDeviceId, isValidUUID } from "@/lib/supabase";
 import { cleanCompanyName } from "@/lib/utils";
 import type { ChatMessage, RecentChat } from "@/types/chat";
+import type { Market } from "@/types/stock";
 
 // In-Memory Chat Fallback for dev / unconfigured Supabase
 interface MemoryChatEntry {
   id: string;
   symbol: string;
+  market: Market;
   companyName: string;
   createdAt: number;
   messages: ChatMessage[];
@@ -39,23 +41,18 @@ export async function GET(request: NextRequest) {
     if (supabase) {
       const { data, error } = await supabase
         .from("chats")
-        .select("id, ticker, title, updated_at")
+        .select("id, ticker, market, title, updated_at")
         .eq("device_id", deviceId)
         .order("updated_at", { ascending: false })
         .limit(20);
 
       if (error) {
-        console.error("[GET /api/chats] Supabase fetch error:", {
-          code: error.code,
-          message: error.message,
-          details: error.details,
-          hint: error.hint,
-          deviceId,
-        });
+        console.error("[GET /api/chats] Supabase fetch error:", error);
       } else if (data) {
         const chats: RecentChat[] = data.map((row) => ({
           id: row.id,
           symbol: row.ticker,
+          market: (row.market === "NG" ? "NG" : "US") as Market,
           companyName: cleanCompanyName(row.title || row.ticker),
           createdAt: new Date(row.updated_at).getTime(),
         }));
@@ -67,6 +64,7 @@ export async function GET(request: NextRequest) {
     const chats: RecentChat[] = localList.map((c) => ({
       id: c.id,
       symbol: c.symbol,
+      market: c.market || "US",
       companyName: c.companyName,
       createdAt: c.createdAt,
     }));
@@ -94,6 +92,7 @@ export async function POST(request: NextRequest) {
     }
 
     const symbol = (body.symbol || "").trim().toUpperCase();
+    const market: Market = body.market === "NG" ? "NG" : "US";
     const rawName = (body.companyName || "").trim();
     const companyName = cleanCompanyName(rawName || symbol);
     const messages = (body.messages || []) as ChatMessage[];
@@ -111,81 +110,46 @@ export async function POST(request: NextRequest) {
     if (supabase) {
       const nowIso = new Date().toISOString();
 
-      // 1. Check if chat already exists for this device and ticker
+      // 1. Check if chat already exists for this device, ticker, and market
       const { data: existingChat, error: findErr } = await supabase
         .from("chats")
         .select("id")
         .eq("device_id", deviceId)
         .eq("ticker", symbol)
+        .eq("market", market)
         .maybeSingle();
 
       if (findErr) {
-        console.error("[POST /api/chats] Supabase lookup chat error:", {
-          code: findErr.code,
-          message: findErr.message,
-          details: findErr.details,
-          hint: findErr.hint,
-          deviceId,
-          symbol,
-        });
+        console.error("[POST /api/chats] Supabase lookup error:", findErr);
       }
 
       if (existingChat?.id) {
         chatId = existingChat.id;
-        const { error: updErr } = await supabase
+        await supabase
           .from("chats")
           .update({
             title: companyName,
             updated_at: nowIso,
           })
           .eq("id", chatId);
-
-        if (updErr) {
-          console.error("[POST /api/chats] Supabase update chat error:", {
-            code: updErr.code,
-            message: updErr.message,
-            details: updErr.details,
-            hint: updErr.hint,
-            chatId,
-            symbol,
-          });
-        }
       } else {
         if (!chatId) chatId = crypto.randomUUID();
-        const { error: insErr } = await supabase.from("chats").insert({
+        await supabase.from("chats").insert({
           id: chatId,
           device_id: deviceId,
           ticker: symbol,
+          market,
           title: companyName,
           updated_at: nowIso,
         });
-
-        if (insErr) {
-          console.error("[POST /api/chats] Supabase insert chat error:", {
-            code: insErr.code,
-            message: insErr.message,
-            details: insErr.details,
-            hint: insErr.hint,
-            chatId,
-            symbol,
-          });
-        }
       }
 
       // 2. Persist messages if provided
       if (messages.length > 0 && chatId) {
-        const { error: delErr } = await supabase
+        await supabase
           .from("chat_messages")
           .delete()
           .eq("chat_id", chatId);
-
-        if (delErr) {
-          console.error("[POST /api/chats] Supabase delete old messages error:", {
-            code: delErr.code,
-            message: delErr.message,
-            chatId,
-          });
-        }
 
         const rows = messages.slice(0, 50).map((m) => ({
           chat_id: chatId,
@@ -194,47 +158,36 @@ export async function POST(request: NextRequest) {
           payload: {
             content: typeof m.content === "string" ? m.content : "",
             symbol: m.symbol || symbol,
+            market: m.market || market,
             companyName: m.companyName || companyName,
             compareSymbol: m.compareSymbol,
+            compareMarket: m.compareMarket,
             timestamp: typeof m.timestamp === "number" ? m.timestamp : Date.now(),
           },
         }));
 
-        const { error: msgErr } = await supabase.from("chat_messages").insert(rows);
-        if (msgErr) {
-          console.error("[POST /api/chats] Supabase insert messages error:", {
-            code: msgErr.code,
-            message: msgErr.message,
-            details: msgErr.details,
-            hint: msgErr.hint,
-            chatId,
-          });
-        }
+        await supabase.from("chat_messages").insert(rows);
       }
 
       // 3. Trim to max 20 most recent chats
-      const { data: allChats, error: trimFetchErr } = await supabase
+      const { data: allChats } = await supabase
         .from("chats")
         .select("id")
         .eq("device_id", deviceId)
         .order("updated_at", { ascending: false });
 
-      if (trimFetchErr) {
-        console.error("[POST /api/chats] Supabase trim fetch error:", trimFetchErr.message);
-      } else if (allChats && allChats.length > 20) {
+      if (allChats && allChats.length > 20) {
         const excessIds = allChats.slice(20).map((c) => c.id);
-        const { error: trimDelErr } = await supabase.from("chats").delete().in("id", excessIds);
-        if (trimDelErr) {
-          console.error("[POST /api/chats] Supabase trim delete error:", trimDelErr.message);
-        }
+        await supabase.from("chats").delete().in("id", excessIds);
       }
     } else {
       if (!chatId) chatId = crypto.randomUUID();
       const list = memoryChats.get(deviceId) || [];
-      const updatedList = list.filter((c) => c.symbol !== symbol && c.id !== chatId);
+      const updatedList = list.filter((c) => !(c.symbol === symbol && c.market === market) && c.id !== chatId);
       updatedList.unshift({
         id: chatId,
         symbol,
+        market,
         companyName,
         createdAt: Date.now(),
         messages,
@@ -247,6 +200,7 @@ export async function POST(request: NextRequest) {
       chat: {
         id: chatId,
         symbol,
+        market,
         companyName,
         createdAt: Date.now(),
       },
@@ -261,7 +215,7 @@ export async function POST(request: NextRequest) {
 }
 
 /**
- * DELETE /api/chats?symbol=AAPL or ?id=uuid
+ * DELETE /api/chats?symbol=DANGCEM&market=NG or ?id=uuid
  * Deletes a chat session for this device.
  */
 export async function DELETE(request: NextRequest) {
@@ -277,6 +231,7 @@ export async function DELETE(request: NextRequest) {
 
     const id = searchParams.get("id");
     const symbol = searchParams.get("symbol")?.toUpperCase();
+    const market = searchParams.get("market")?.toUpperCase() as Market | undefined;
 
     const supabase = getSupabaseAdmin();
 
@@ -286,22 +241,21 @@ export async function DELETE(request: NextRequest) {
         query = query.eq("id", id);
       } else if (symbol) {
         query = query.eq("ticker", symbol);
+        if (market) query = query.eq("market", market);
       }
-      const { error: delErr } = await query;
-      if (delErr) {
-        console.error("[DELETE /api/chats] Supabase delete error:", {
-          code: delErr.code,
-          message: delErr.message,
-          deviceId,
-          id,
-          symbol,
-        });
-      }
+      await query;
     } else {
       const list = memoryChats.get(deviceId) || [];
       memoryChats.set(
         deviceId,
-        list.filter((c) => (id ? c.id !== id : c.symbol !== symbol))
+        list.filter((c) => {
+          if (id) return c.id !== id;
+          if (symbol) {
+            if (market) return !(c.symbol === symbol && c.market === market);
+            return c.symbol !== symbol;
+          }
+          return true;
+        })
       );
     }
 

@@ -1,7 +1,10 @@
+import type { Market } from "@/types/stock";
+
 export interface RecentChat {
   id: string;
   symbol: string;
   companyName: string;
+  market?: Market;
   createdAt: number;
 }
 
@@ -17,7 +20,9 @@ export interface ChatMessage {
   content?: string;
   symbol?: string;
   companyName?: string;
+  market?: Market;
   actionType?: ChatActionType;
   compareSymbol?: string;
+  compareMarket?: Market;
   timestamp: number;
 }

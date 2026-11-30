@@ -10,20 +10,20 @@ export const StockAnalysisSchema = z.object({
   summary: z.string().describe("2-3 balanced, educational sentences summarizing the stock's current financial and business state using strictly the provided numbers"),
   strengths: z
     .array(z.string())
-    .min(2)
     .max(5)
-    .describe("2 to 4 positive fundamental observations grounded in the provided data. Do not repeat P/E, Market Cap, or Beta if explained in Key Metrics."),
+    .default([])
+    .describe("Positive fundamental observations grounded in the provided data. Do not repeat P/E, Market Cap, or Beta if explained in Key Metrics."),
   risks: z
     .array(z.string())
-    .min(2)
     .max(5)
-    .describe("2 to 4 cautionary factors or potential risks visible in the numbers. Reword beta as 'tends to move a bit more (or less) than the overall market'."),
+    .default([])
+    .describe("Cautionary factors or potential risks visible in the numbers. Reword beta as 'tends to move a bit more (or less) than the overall market'."),
   technical_outlook: z
     .string()
     .describe("Everyday description of price trend in plain words. NEVER mention SMA, EMA, RSI, MACD, moving average, or histogram."),
   key_metrics_explained: z
     .array(KeyMetricExplanationSchema)
-    .min(2)
+    .min(1)
     .max(6)
     .describe("Plain-English breakdown of key reported numbers for beginners. Explain each fact once."),
 });
@@ -34,30 +34,51 @@ export type StockAnalysisOutput = z.infer<typeof StockAnalysisSchema>;
 export interface GroundTruthData {
   symbol: string;
   companyName: string;
+  market?: "US" | "NG";
+  currency?: string;
   currentPrice: string;
   dailyChange: string;
   marketStatus: string;
   recentTrendLabel?: string;
   longTermTrendLabel?: string;
   momentumLabel?: string;
-  sma20: string;
-  sma50: string;
-  sma200: string;
-  ema20: string;
-  rsi14: string;
-  macd: {
+  sma20?: string;
+  sma50?: string;
+  sma200?: string;
+  ema20?: string;
+  rsi14?: string;
+  macd?: {
     line: string;
     signal: string;
     histogram: string;
   };
   marketCap: string;
-  peRatio: string;
-  epsTTM: string;
-  week52Range: string;
-  dividendYield: string;
-  beta: string;
-  roe: string;
+  peRatio?: string;
+  epsTTM?: string;
+  week52Range?: string;
+  dividendYield?: string;
+  beta?: string;
+  roe?: string;
   recentEarningsSurprise?: string;
+
+  // NGX fields
+  sector?: string;
+  subSector?: string;
+  marketClassification?: string;
+  previousClose?: string;
+  sharesOutstanding?: string;
+  volume?: string;
+  change7d?: string;
+  change1m?: string;
+  changeYtd?: string;
+  change52w?: string;
+  week52High?: string;
+  week52Low?: string;
+  biggestDropPastYear?: string;
+  trend1mLabel?: string;
+  trend3mLabel?: string;
+  historyLastUpdated?: string;
+  unavailableMetrics?: string[];
 }
 
 export interface StockAnalysisResponse {

@@ -27,15 +27,24 @@ interface FundamentalsGridProps {
   currentPrice: number;
 }
 
-function formatMarketCap(capMillions: number | null): string {
-  if (capMillions === null) return "--";
-  if (capMillions >= 1000000) {
-    return `$${(capMillions / 1000000).toFixed(2)}T`;
+function formatMarketCap(cap: number | null, isNG = false): string {
+  if (cap === null) return "--";
+  if (isNG) {
+    if (cap >= 1_000_000_000_000) {
+      return `₦${(cap / 1_000_000_000_000).toFixed(2)}T`;
+    }
+    if (cap >= 1_000_000_000) {
+      return `₦${(cap / 1_000_000_000).toFixed(2)}B`;
+    }
+    return `₦${(cap / 1_000_000).toFixed(2)}M`;
   }
-  if (capMillions >= 1000) {
-    return `$${(capMillions / 1000).toFixed(2)}B`;
+  if (cap >= 1000000) {
+    return `$${(cap / 1000000).toFixed(2)}T`;
   }
-  return `$${capMillions.toFixed(2)}M`;
+  if (cap >= 1000) {
+    return `$${(cap / 1000).toFixed(2)}B`;
+  }
+  return `$${cap.toFixed(2)}M`;
 }
 
 interface MetricCardProps {
@@ -131,6 +140,8 @@ export function FundamentalsGrid({
     );
   }
 
+  const isNG = fundamentals.market === "NG";
+
   return (
     <div className="space-y-6">
       {/* Section Header */}
@@ -152,11 +163,11 @@ export function FundamentalsGrid({
         {fundamentals.marketCap !== null && (
           <MetricCard
             title="Market Cap"
-            value={formatMarketCap(fundamentals.marketCap)}
+            value={formatMarketCap(fundamentals.marketCap, isNG)}
             tooltipTitle="Market Capitalization"
-            tooltipExplanation={`The whole company is valued at about ${formatMarketCapWords(fundamentals.marketCap)}. It shows the total price tag if someone were to buy every single share.`}
+            tooltipExplanation={`The whole company is valued at about ${formatMarketCapWords(fundamentals.marketCap, isNG ? "NG" : "US")}. It shows the total price tag if someone were to buy every single share.`}
             icon={<Scale className="size-4" />}
-            subtitle={`The whole company is valued at about ${formatMarketCapWords(fundamentals.marketCap)}`}
+            subtitle={`The whole company is valued at about ${formatMarketCapWords(fundamentals.marketCap, isNG ? "NG" : "US")}`}
           />
         )}
 

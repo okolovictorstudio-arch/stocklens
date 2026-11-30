@@ -1,25 +1,27 @@
 "use client";
 
 import * as React from "react";
-import { Search, Loader2, AlertCircle, X, Scale } from "lucide-react";
+import { Search, Loader2, Scale, X } from "lucide-react";
+import { Input } from "@/components/ui/input";
 import { cleanCompanyName } from "@/lib/utils";
-import type { SearchResultItem } from "@/types/stock";
+import type { SearchResultItem, Market } from "@/types/stock";
 
 interface CompareStockPickerProps {
   baseSymbol: string;
-  baseCompanyName: string;
-  onSelectTarget: (symbol: string, companyName: string) => void;
+  baseCompanyName?: string;
+  baseMarket?: Market;
+  onSelectTarget: (symbol: string, companyName: string, market?: Market) => void;
   onCancel?: () => void;
 }
 
-const POPULAR_COMPARE_OPTIONS = [
-  { name: "Apple", symbol: "AAPL" },
-  { name: "Microsoft", symbol: "MSFT" },
-  { name: "Nvidia", symbol: "NVDA" },
-  { name: "Tesla", symbol: "TSLA" },
-  { name: "Amazon", symbol: "AMZN" },
-  { name: "Google", symbol: "GOOGL" },
-  { name: "Meta Platforms", symbol: "META" },
+const POPULAR_COMPARE_OPTIONS: Array<{ name: string; symbol: string; market: Market }> = [
+  { name: "Microsoft", symbol: "MSFT", market: "US" },
+  { name: "Apple", symbol: "AAPL", market: "US" },
+  { name: "Nvidia", symbol: "NVDA", market: "US" },
+  { name: "Dangote Cement", symbol: "DANGCEM", market: "NG" },
+  { name: "MTN Nigeria", symbol: "MTNN", market: "NG" },
+  { name: "Zenith Bank", symbol: "ZENITHBANK", market: "NG" },
+  { name: "GTCO", symbol: "GTCO", market: "NG" },
 ];
 
 export function CompareStockPicker({
@@ -40,7 +42,7 @@ export function CompareStockPicker({
 
   const cleanBaseName = cleanCompanyName(baseCompanyName || baseSymbol);
 
-  // Debounced search
+  // Debounced search for comparison candidates
   React.useEffect(() => {
     const trimmed = query.trim();
     if (!trimmed) {
@@ -82,7 +84,7 @@ export function CompareStockPicker({
     return () => document.removeEventListener("mousedown", handleClickOutside);
   }, []);
 
-  const handlePickStock = (symbol: string, companyName: string) => {
+  const handlePickStock = (symbol: string, companyName: string, market?: Market) => {
     const cleanSym = symbol.trim().toUpperCase();
     if (cleanSym === baseSymbol.toUpperCase()) {
       setSameStockWarning(`Please choose a different stock to compare with ${cleanBaseName}.`);
@@ -91,7 +93,7 @@ export function CompareStockPicker({
 
     setSameStockWarning(null);
     setIsOpen(false);
-    onSelectTarget(cleanSym, cleanCompanyName(companyName || cleanSym));
+    onSelectTarget(cleanSym, cleanCompanyName(companyName || cleanSym), market);
   };
 
   const handleFormSubmit = (e: React.FormEvent) => {
@@ -106,7 +108,7 @@ export function CompareStockPicker({
 
     if (results.length > 0) {
       const topMatch = results[0];
-      handlePickStock(topMatch.symbol, topMatch.description || topMatch.symbol);
+      handlePickStock(topMatch.symbol, topMatch.description || topMatch.symbol, topMatch.market);
     } else {
       handlePickStock(trimmed, trimmed);
     }
@@ -128,7 +130,7 @@ export function CompareStockPicker({
             Compare {cleanBaseName} with another stock
           </h2>
           <p className="text-sm text-muted-foreground leading-relaxed">
-            Search any company or ticker to see normalized performance, sizes, and plain-language trade-offs side by side.
+            Search any US or Nigerian stock to see normalized performance, sizes, and plain-language trade-offs side by side.
           </p>
         </div>
 
@@ -144,48 +146,39 @@ export function CompareStockPicker({
         )}
       </div>
 
-      {/* Friendly Same-Stock Warning */}
       {sameStockWarning && (
-        <div className="flex items-center gap-2.5 rounded-xl border border-amber-500/30 bg-amber-500/10 p-3.5 text-xs sm:text-sm text-amber-900 dark:text-amber-200 animate-in fade-in-0">
-          <AlertCircle className="size-4.5 shrink-0 text-amber-600 dark:text-amber-400" />
-          <span>{sameStockWarning}</span>
+        <div className="rounded-xl border border-amber-500/30 bg-amber-500/10 p-3 text-xs sm:text-sm font-medium text-amber-700 dark:text-amber-400">
+          {sameStockWarning}
         </div>
       )}
 
-      {/* Search Bar with Autocomplete */}
+      {/* Search Input Bar */}
       <div ref={containerRef} className="relative w-full">
         <form onSubmit={handleFormSubmit} className="relative flex items-center">
-          <Search className="absolute left-3.5 size-4.5 text-muted-foreground pointer-events-none" />
-          <input
+          <Search className="absolute left-3.5 size-4 text-muted-foreground pointer-events-none" />
+          <Input
             ref={inputRef}
             type="search"
             value={query}
             onChange={(e) => {
-              const val = e.target.value;
-              setQuery(val);
+              setQuery(e.target.value);
               setSameStockWarning(null);
-              if (!val.trim()) {
+              if (!e.target.value.trim()) {
                 setResults([]);
-                setIsLoading(false);
                 setIsOpen(false);
-              } else if (!isOpen) {
-                setIsOpen(true);
               }
             }}
-            onFocus={() => {
-              if (query.trim() && results.length > 0) setIsOpen(true);
-            }}
-            placeholder="Type a company name or ticker (e.g. Microsoft or MSFT)"
-            className="w-full h-12 pl-11 pr-11 rounded-xl border border-border/80 bg-muted/30 text-sm sm:text-base text-foreground placeholder:text-muted-foreground/70 outline-none focus:border-foreground/30 focus:ring-2 focus:ring-ring/30 transition-all"
+            placeholder="Type a company or ticker to compare (e.g. AAPL, DANGCEM)..."
+            className="w-full pl-10 pr-10 h-12 bg-muted/30 border-border/80 focus-visible:bg-background text-sm rounded-xl"
           />
           {isLoading && (
-            <div className="absolute right-3.5 flex items-center pointer-events-none">
-              <Loader2 className="size-4.5 animate-spin text-muted-foreground" />
+            <div className="absolute right-3.5">
+              <Loader2 className="size-4 animate-spin text-muted-foreground" />
             </div>
           )}
         </form>
 
-        {/* Autocomplete Dropdown */}
+        {/* Dropdown Results */}
         {isOpen && query.trim() && (
           <div className="absolute top-full left-0 right-0 mt-2 z-50 rounded-2xl border border-border bg-popover/98 backdrop-blur-md p-2 shadow-xl animate-in fade-in-0 zoom-in-95">
             {results.length > 0 ? (
@@ -193,11 +186,12 @@ export function CompareStockPicker({
                 {results.map((item) => {
                   const isSame = item.symbol.toUpperCase() === baseSymbol.toUpperCase();
                   const cleanName = cleanCompanyName(item.description || item.symbol);
+                  const isNG = item.market === "NG";
                   return (
-                    <li key={item.symbol}>
+                    <li key={`${item.market || "US"}-${item.symbol}`}>
                       <button
                         type="button"
-                        onClick={() => handlePickStock(item.symbol, cleanName)}
+                        onClick={() => handlePickStock(item.symbol, cleanName, item.market)}
                         className={`w-full flex min-h-[44px] items-center justify-between gap-3 px-3.5 py-2 rounded-xl text-left transition-colors cursor-pointer ${
                           isSame
                             ? "opacity-50 hover:bg-transparent cursor-not-allowed"
@@ -208,8 +202,15 @@ export function CompareStockPicker({
                           <div className="font-semibold text-sm sm:text-base text-foreground truncate">
                             {cleanName}
                           </div>
-                          <div className="text-xs text-muted-foreground">
-                            {item.symbol} • US Common Stock
+                          <div className="text-xs text-muted-foreground flex items-center gap-1.5 font-mono">
+                            <span className={`text-[10px] font-bold px-1 py-0.2 rounded ${
+                              isNG
+                                ? "bg-emerald-500/15 text-emerald-700 dark:text-emerald-400 border border-emerald-500/30"
+                                : "bg-sky-500/15 text-sky-700 dark:text-sky-400 border border-sky-500/30"
+                            }`}>
+                              {isNG ? "NGX" : "US"}
+                            </span>
+                            <span>{item.symbol}</span>
                           </div>
                         </div>
                         <span className="text-xs font-mono text-muted-foreground/80 shrink-0 border border-border px-2 py-0.5 rounded-md">
@@ -222,7 +223,7 @@ export function CompareStockPicker({
               </ul>
             ) : hasSearched && !isLoading ? (
               <div className="p-3 text-center text-xs sm:text-sm text-muted-foreground">
-                No matching US stocks found for &quot;{query}&quot;. Try typing a ticker symbol.
+                No matching stocks found for &quot;{query}&quot;. Try typing a ticker symbol.
               </div>
             ) : null}
           </div>
@@ -237,12 +238,19 @@ export function CompareStockPicker({
         <div className="flex flex-wrap gap-2">
           {popularCandidates.map((cand) => (
             <button
-              key={cand.symbol}
+              key={`${cand.market}-${cand.symbol}`}
               type="button"
-              onClick={() => handlePickStock(cand.symbol, cand.name)}
+              onClick={() => handlePickStock(cand.symbol, cand.name, cand.market)}
               className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border border-border/80 bg-background px-3.5 py-2 text-xs sm:text-sm font-medium text-foreground hover:bg-muted hover:border-foreground/30 active:scale-[0.98] transition-all cursor-pointer shadow-2xs"
             >
               <span className="font-semibold">{cand.name}</span>
+              <span className={`text-[10px] px-1 py-0.2 rounded font-mono font-bold ${
+                cand.market === "NG"
+                  ? "bg-emerald-500/15 text-emerald-700 dark:text-emerald-400"
+                  : "bg-sky-500/15 text-sky-700 dark:text-sky-400"
+              }`}>
+                {cand.market === "NG" ? "NGX" : "US"}
+              </span>
               <span className="text-xs text-muted-foreground font-mono">({cand.symbol})</span>
             </button>
           ))}

@@ -10,7 +10,21 @@ import {
 import { withCache, CACHE_TTL } from "@/lib/cache";
 import { checkRateLimit, checkGeminiRateLimit } from "@/lib/rate-limit";
 import { cleanCompanyName } from "@/lib/utils";
-import { computePlainPriceTrend, buildQuickSummary } from "@/lib/analytics";
+import {
+  computePlainPriceTrend,
+  buildQuickSummary,
+  computeNgxPriceTrends,
+  buildNgxQuickSummary,
+  getVolatility,
+} from "@/lib/analytics";
+import {
+  isNgxSymbol,
+  getNgxCompany,
+  getNgxHistory,
+  formatNaira,
+  formatNgxDate,
+  getWATDate,
+} from "@/lib/ngx";
 import type { GroundTruthData, StockAnalysisResponse, StockAnalysisOutput } from "@/types/analysis";
 
 export const maxDuration = 30;
@@ -42,6 +56,8 @@ export async function POST(request: NextRequest) {
       );
     }
 
+    const isNg = body.market === "NG" || (await isNgxSymbol(symbol));
+
     // Per-device rate limiting (15 analyses per 10 min)
     const rateLimit = await checkRateLimit(deviceId, 15, 600);
     if (!rateLimit.allowed) {
@@ -56,10 +72,11 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    const cacheKey = `analysis:${symbol}`;
+    const cacheKey = isNg ? `analysis:NG:${symbol}` : `analysis:${symbol}`;
+    const inFlightKey = isNg ? `NG:${symbol}` : symbol;
 
     // Deduplicate concurrent in-flight requests for the same ticker
-    let activePromise = inFlightMap.get(symbol);
+    let activePromise = inFlightMap.get(inFlightKey);
 
     if (!activePromise) {
       activePromise = withCache<StockAnalysisResponse>(
@@ -72,6 +89,126 @@ export async function POST(request: NextRequest) {
               "The AI service is busy, try again in a minute.",
               "MODEL_UNAVAILABLE"
             );
+          }
+
+          // Nigerian Exchange (NGX) pipeline - never call US data providers
+          if (isNg) {
+            const dataFetchStart = Date.now();
+            const [company, history] = await Promise.all([
+              getNgxCompany(symbol),
+              getNgxHistory(symbol),
+            ]);
+            const dataFetchDuration = Date.now() - dataFetchStart;
+            console.log(
+              `[/api/analyze] NGX data fetch for ${symbol}: ${dataFetchDuration}ms, budget remaining before Gemini: ${deadlineTimestamp - Date.now()}ms`
+            );
+
+            if (!company) {
+              throw new GeminiAnalysisError(
+                `Unable to locate Nigerian company ${symbol}. Please verify the ticker.`,
+                "UNKNOWN_ERROR"
+              );
+            }
+
+            const candles = history?.candles || [];
+            const vol = getVolatility(candles, null, "NG");
+            const trends = computeNgxPriceTrends(candles, company.price);
+            const historyLastUpdated =
+              history?.lastUpdatedStr || formatNgxDate(company.last_updated) || "Recent";
+
+            const groundTruthData: GroundTruthData = {
+              symbol,
+              companyName: company.name,
+              currentPrice: formatNaira(company.price),
+              dailyChange: `${company.price_change >= 0 ? "+" : ""}₦${company.price_change.toFixed(2)} (${company.price_change_percent >= 0 ? "+" : ""}${company.price_change_percent.toFixed(2)}%)`,
+              marketStatus: getWATDate().marketStatus,
+              market: "NG",
+              currency: "NGN",
+              sector: company.sector || "Unavailable",
+              subSector: company.sub_sector || "Unavailable",
+              marketClassification: company.market_classification || "Listed",
+              previousClose: formatNaira(company.prev_close),
+              sharesOutstanding: company.shares_outstanding ? company.shares_outstanding.toLocaleString() : "Unavailable",
+              volume: company.volume ? company.volume.toLocaleString() : "Unavailable",
+              marketCap: formatNaira(company.market_cap),
+              change7d: company.change_7d_percent !== undefined && company.change_7d_percent !== null ? `${company.change_7d_percent >= 0 ? "+" : ""}${company.change_7d_percent.toFixed(2)}%` : "Unavailable",
+              change1m: company.change_1m_percent !== undefined && company.change_1m_percent !== null ? `${company.change_1m_percent >= 0 ? "+" : ""}${company.change_1m_percent.toFixed(2)}%` : "Unavailable",
+              changeYtd: company.change_ytd_percent !== undefined && company.change_ytd_percent !== null ? `${company.change_ytd_percent >= 0 ? "+" : ""}${company.change_ytd_percent.toFixed(2)}%` : "Unavailable",
+              change52w: company.change_52w_percent !== undefined && company.change_52w_percent !== null ? `${company.change_52w_percent >= 0 ? "+" : ""}${company.change_52w_percent.toFixed(2)}%` : "Unavailable",
+              week52High: company.high_52wk !== null && company.high_52wk !== undefined ? formatNaira(company.high_52wk) : "Unavailable",
+              week52Low: company.low_52wk !== null && company.low_52wk !== undefined ? formatNaira(company.low_52wk) : "Unavailable",
+              week52Range: company.low_52wk !== null && company.high_52wk !== null && company.low_52wk !== undefined && company.high_52wk !== undefined ? `₦${company.low_52wk.toLocaleString()} - ₦${company.high_52wk.toLocaleString()}` : "Unavailable",
+              biggestDropPastYear: vol.maxDrawdownPct !== null ? `${vol.maxDrawdownPct}% (${vol.label})` : "Not enough history yet",
+              trend1mLabel: trends.trend1m,
+              trend3mLabel: trends.trend3m,
+              historyLastUpdated,
+              peRatio: "unavailable",
+              epsTTM: "unavailable",
+              dividendYield: "unavailable",
+              beta: "unavailable",
+              roe: "unavailable",
+              unavailableMetrics: [
+                "P/E ratio",
+                "Earnings per share (EPS)",
+                "Dividend yield",
+                "Return on equity (ROE)",
+                "Beta",
+                "Company earnings",
+                "Revenue",
+                "Profit margins",
+              ],
+            };
+
+            const geminiStart = Date.now();
+            let analysis: StockAnalysisOutput;
+            let isQuickSummary = false;
+            let aiError: string | undefined = undefined;
+            let aiErrorType: string | undefined = undefined;
+
+            try {
+              const geminiLimit = await checkGeminiRateLimit(deviceId);
+              if (!geminiLimit.allowed) {
+                throw new GeminiAnalysisError(
+                  `AI analysis is taking a brief rest. Please try again in ${geminiLimit.retryAfterSeconds} seconds.`,
+                  "RATE_LIMITED"
+                );
+              }
+              analysis = await generateStockAnalysis(groundTruthData, deadlineTimestamp, "/api/analyze");
+            } catch (geminiErr: unknown) {
+              const geminiDuration = Date.now() - geminiStart;
+              console.warn(
+                `[/api/analyze] Gemini unavailable for NGX ${symbol} after ${geminiDuration}ms, generating verified Quick Summary in code:`,
+                geminiErr instanceof Error ? geminiErr.message : String(geminiErr)
+              );
+
+              analysis = buildNgxQuickSummary(groundTruthData);
+              isQuickSummary = true;
+
+              if (geminiErr instanceof GeminiAnalysisError) {
+                aiError = geminiErr.message;
+                aiErrorType = geminiErr.errorType;
+              } else {
+                aiError = "Something went wrong on our side.";
+                aiErrorType = "UNKNOWN_ERROR";
+              }
+            } finally {
+              const geminiDuration = Date.now() - geminiStart;
+              console.log(
+                `[/api/analyze] Stage timing for NGX ${symbol}: Gemini/Synthesis=${geminiDuration}ms (budget remaining: ${deadlineTimestamp - Date.now()}ms)`
+              );
+            }
+
+            return {
+              symbol,
+              companyName: groundTruthData.companyName,
+              analysis,
+              groundTruthData,
+              generatedAt: new Date().toISOString(),
+              disclaimer: DISCLAIMER_TEXT,
+              isQuickSummary,
+              error: aiError,
+              errorType: aiErrorType,
+            };
           }
 
           // Gather all verified data concurrently on the server while tracking stage timings
@@ -259,14 +396,14 @@ export async function POST(request: NextRequest) {
         }
       );
 
-      inFlightMap.set(symbol, activePromise);
+      inFlightMap.set(inFlightKey, activePromise);
     }
 
     try {
       const result = await activePromise;
       return NextResponse.json(result);
     } finally {
-      inFlightMap.delete(symbol);
+      inFlightMap.delete(inFlightKey);
     }
   } catch (err: unknown) {
     if (err instanceof GeminiAnalysisError) {

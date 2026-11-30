@@ -22,9 +22,11 @@ import { Button } from "@/components/ui/button";
 import { AIAnalysisSkeleton } from "@/components/stock/AIAnalysisSkeleton";
 import type { StockAnalysisResponse } from "@/types/analysis";
 import type { GeminiErrorType } from "@/lib/gemini";
+import type { Market } from "@/types/stock";
 
 interface AIAnalysisCardProps {
   symbol: string;
+  market?: Market;
 }
 
 interface ApiErrorResponse {
@@ -45,7 +47,7 @@ function getOrCreateDeviceId(): string {
   return id;
 }
 
-export function AIAnalysisCard({ symbol }: AIAnalysisCardProps) {
+export function AIAnalysisCard({ symbol, market = "US" }: AIAnalysisCardProps) {
   const [data, setData] = React.useState<StockAnalysisResponse | null>(null);
   const [isLoading, setIsLoading] = React.useState(true);
   const [errorMsg, setErrorMsg] = React.useState<string | null>(null);
@@ -84,7 +86,7 @@ export function AIAnalysisCard({ symbol }: AIAnalysisCardProps) {
             "Content-Type": "application/json",
             "x-device-id": deviceId,
           },
-          body: JSON.stringify({ symbol, deviceId }),
+          body: JSON.stringify({ symbol, market, deviceId }),
           signal: controller.signal,
         });
 
@@ -126,7 +128,7 @@ export function AIAnalysisCard({ symbol }: AIAnalysisCardProps) {
       clearTimeout(timer);
       controller.abort();
     };
-  }, [symbol, fetchIndex]);
+  }, [symbol, market, fetchIndex]);
 
   if (isLoading) {
     return <AIAnalysisSkeleton />;
@@ -309,40 +311,56 @@ export function AIAnalysisCard({ symbol }: AIAnalysisCardProps) {
         </p>
       </div>
 
-      {/* Strengths & Risks Columns */}
-      <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-        {/* Strengths */}
-        <div className="rounded-xl border border-emerald-500/20 bg-emerald-500/5 p-4 sm:p-5 space-y-3">
-          <div className="flex items-center gap-2 text-sm font-semibold text-emerald-700 dark:text-emerald-400">
-            <CheckCircle2 className="size-4.5 shrink-0" />
-            <span>Key Strengths & Positive Signals</span>
-          </div>
-          <ul className="space-y-2.5">
-            {analysis.strengths.map((item, idx) => (
-              <li key={idx} className="flex items-start gap-2 text-sm text-foreground/90 leading-relaxed font-sans">
-                <span className="text-emerald-500 font-bold shrink-0">•</span>
-                <span>{item}</span>
-              </li>
-            ))}
-          </ul>
-        </div>
+      {/* Strengths & Risks Columns (Hide empty sections) */}
+      {((analysis.strengths && analysis.strengths.length > 0) ||
+        (analysis.risks && analysis.risks.length > 0)) && (
+        <div
+          className={`grid gap-4 ${
+            analysis.strengths &&
+            analysis.strengths.length > 0 &&
+            analysis.risks &&
+            analysis.risks.length > 0
+              ? "grid-cols-1 md:grid-cols-2"
+              : "grid-cols-1"
+          }`}
+        >
+          {/* Strengths */}
+          {analysis.strengths && analysis.strengths.length > 0 && (
+            <div className="rounded-xl border border-emerald-500/20 bg-emerald-500/5 p-4 sm:p-5 space-y-3">
+              <div className="flex items-center gap-2 text-sm font-semibold text-emerald-700 dark:text-emerald-400">
+                <CheckCircle2 className="size-4.5 shrink-0" />
+                <span>Key Strengths & Positive Signals</span>
+              </div>
+              <ul className="space-y-2.5">
+                {analysis.strengths.map((item, idx) => (
+                  <li key={idx} className="flex items-start gap-2 text-sm text-foreground/90 leading-relaxed font-sans">
+                    <span className="text-emerald-500 font-bold shrink-0">•</span>
+                    <span>{item}</span>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
 
-        {/* Risks */}
-        <div className="rounded-xl border border-amber-500/20 bg-amber-500/5 p-4 sm:p-5 space-y-3">
-          <div className="flex items-center gap-2 text-sm font-semibold text-amber-700 dark:text-amber-400">
-            <AlertTriangle className="size-4.5 shrink-0" />
-            <span>Things to Keep in Mind (Risks)</span>
-          </div>
-          <ul className="space-y-2.5">
-            {analysis.risks.map((item, idx) => (
-              <li key={idx} className="flex items-start gap-2 text-sm text-foreground/90 leading-relaxed font-sans">
-                <span className="text-amber-500 font-bold shrink-0">•</span>
-                <span>{item}</span>
-              </li>
-            ))}
-          </ul>
+          {/* Risks */}
+          {analysis.risks && analysis.risks.length > 0 && (
+            <div className="rounded-xl border border-amber-500/20 bg-amber-500/5 p-4 sm:p-5 space-y-3">
+              <div className="flex items-center gap-2 text-sm font-semibold text-amber-700 dark:text-amber-400">
+                <AlertTriangle className="size-4.5 shrink-0" />
+                <span>Things to Keep in Mind (Risks)</span>
+              </div>
+              <ul className="space-y-2.5">
+                {analysis.risks.map((item, idx) => (
+                  <li key={idx} className="flex items-start gap-2 text-sm text-foreground/90 leading-relaxed font-sans">
+                    <span className="text-amber-500 font-bold shrink-0">•</span>
+                    <span>{item}</span>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
         </div>
-      </div>
+      )}
 
       {/* Key Metrics Explained for Beginners (Explain each fact once) */}
       <div className="space-y-3">
@@ -391,40 +409,87 @@ export function AIAnalysisCard({ symbol }: AIAnalysisCardProps) {
             <p className="text-sm text-muted-foreground leading-relaxed">
               StockLens explicitly instructs the Gemini model to reference only these verified numbers. Users can verify that every statement in the analysis aligns with the data below:
             </p>
-            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 text-sm tabular-nums font-sans">
-              <div className="bg-background/60 p-2.5 rounded-lg border border-border/40">
-                <div className="text-xs text-muted-foreground">Price</div>
-                <div className="font-semibold text-foreground">{groundTruthData.currentPrice}</div>
+            {groundTruthData.market === "NG" ? (
+              <div className="space-y-3">
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 text-sm tabular-nums font-sans">
+                  <div className="bg-background/60 p-2.5 rounded-lg border border-border/40">
+                    <div className="text-xs text-muted-foreground">Price</div>
+                    <div className="font-semibold text-foreground">{groundTruthData.currentPrice}</div>
+                  </div>
+                  <div className="bg-background/60 p-2.5 rounded-lg border border-border/40">
+                    <div className="text-xs text-muted-foreground">Market Cap</div>
+                    <div className="font-semibold text-foreground">{groundTruthData.marketCap}</div>
+                  </div>
+                  <div className="bg-background/60 p-2.5 rounded-lg border border-border/40">
+                    <div className="text-xs text-muted-foreground">Sector & Board</div>
+                    <div className="font-semibold text-foreground truncate text-xs sm:text-sm">
+                      {groundTruthData.sector || "Unavailable"}
+                    </div>
+                  </div>
+                  <div className="bg-background/60 p-2.5 rounded-lg border border-border/40">
+                    <div className="text-xs text-muted-foreground">52-Wk Range</div>
+                    <div className="font-semibold text-foreground">{groundTruthData.week52Range}</div>
+                  </div>
+                  <div className="bg-background/60 p-2.5 rounded-lg border border-border/40">
+                    <div className="text-xs text-muted-foreground">Deepest Dip (1Y)</div>
+                    <div className="font-semibold text-foreground">{groundTruthData.biggestDropPastYear || "Unavailable"}</div>
+                  </div>
+                  <div className="bg-background/60 p-2.5 rounded-lg border border-border/40">
+                    <div className="text-xs text-muted-foreground">1-Month Trend</div>
+                    <div className="font-semibold text-foreground text-xs sm:text-sm capitalize">{groundTruthData.trend1mLabel || "Steady"}</div>
+                  </div>
+                  <div className="bg-background/60 p-2.5 rounded-lg border border-border/40">
+                    <div className="text-xs text-muted-foreground">3-Month Trend</div>
+                    <div className="font-semibold text-foreground text-xs sm:text-sm capitalize">{groundTruthData.trend3mLabel || "Steady"}</div>
+                  </div>
+                  <div className="bg-background/60 p-2.5 rounded-lg border border-border/40">
+                    <div className="text-xs text-muted-foreground">History Last Updated</div>
+                    <div className="font-semibold text-foreground">{groundTruthData.historyLastUpdated || "Recent"}</div>
+                  </div>
+                </div>
+                {groundTruthData.unavailableMetrics && groundTruthData.unavailableMetrics.length > 0 && (
+                  <div className="rounded-lg border border-border/50 bg-background/50 p-2.5 text-xs text-muted-foreground flex flex-wrap items-center gap-1.5">
+                    <span className="font-medium text-foreground">Unavailable on free plan:</span>
+                    <span>{groundTruthData.unavailableMetrics.join(", ")}</span>
+                  </div>
+                )}
               </div>
-              <div className="bg-background/60 p-2.5 rounded-lg border border-border/40">
-                <div className="text-xs text-muted-foreground">Market Cap</div>
-                <div className="font-semibold text-foreground">{groundTruthData.marketCap}</div>
+            ) : (
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 text-sm tabular-nums font-sans">
+                <div className="bg-background/60 p-2.5 rounded-lg border border-border/40">
+                  <div className="text-xs text-muted-foreground">Price</div>
+                  <div className="font-semibold text-foreground">{groundTruthData.currentPrice}</div>
+                </div>
+                <div className="bg-background/60 p-2.5 rounded-lg border border-border/40">
+                  <div className="text-xs text-muted-foreground">Market Cap</div>
+                  <div className="font-semibold text-foreground">{groundTruthData.marketCap}</div>
+                </div>
+                <div className="bg-background/60 p-2.5 rounded-lg border border-border/40">
+                  <div className="text-xs text-muted-foreground">P/E Ratio</div>
+                  <div className="font-semibold text-foreground">{groundTruthData.peRatio}</div>
+                </div>
+                <div className="bg-background/60 p-2.5 rounded-lg border border-border/40">
+                  <div className="text-xs text-muted-foreground">EPS (TTM)</div>
+                  <div className="font-semibold text-foreground">{groundTruthData.epsTTM}</div>
+                </div>
+                <div className="bg-background/60 p-2.5 rounded-lg border border-border/40">
+                  <div className="text-xs text-muted-foreground">52-Wk Range</div>
+                  <div className="font-semibold text-foreground">{groundTruthData.week52Range}</div>
+                </div>
+                <div className="bg-background/60 p-2.5 rounded-lg border border-border/40">
+                  <div className="text-xs text-muted-foreground">RSI (14)</div>
+                  <div className="font-semibold text-foreground">{groundTruthData.rsi14 || "unavailable"}</div>
+                </div>
+                <div className="bg-background/60 p-2.5 rounded-lg border border-border/40">
+                  <div className="text-xs text-muted-foreground">SMA 50 / 200</div>
+                  <div className="font-semibold text-foreground">{groundTruthData.sma50 || "unavailable"} / {groundTruthData.sma200 || "unavailable"}</div>
+                </div>
+                <div className="bg-background/60 p-2.5 rounded-lg border border-border/40">
+                  <div className="text-xs text-muted-foreground">MACD Histogram</div>
+                  <div className="font-semibold text-foreground">{groundTruthData.macd?.histogram || "unavailable"}</div>
+                </div>
               </div>
-              <div className="bg-background/60 p-2.5 rounded-lg border border-border/40">
-                <div className="text-xs text-muted-foreground">P/E Ratio</div>
-                <div className="font-semibold text-foreground">{groundTruthData.peRatio}</div>
-              </div>
-              <div className="bg-background/60 p-2.5 rounded-lg border border-border/40">
-                <div className="text-xs text-muted-foreground">EPS (TTM)</div>
-                <div className="font-semibold text-foreground">{groundTruthData.epsTTM}</div>
-              </div>
-              <div className="bg-background/60 p-2.5 rounded-lg border border-border/40">
-                <div className="text-xs text-muted-foreground">52-Wk Range</div>
-                <div className="font-semibold text-foreground">{groundTruthData.week52Range}</div>
-              </div>
-              <div className="bg-background/60 p-2.5 rounded-lg border border-border/40">
-                <div className="text-xs text-muted-foreground">RSI (14)</div>
-                <div className="font-semibold text-foreground">{groundTruthData.rsi14}</div>
-              </div>
-              <div className="bg-background/60 p-2.5 rounded-lg border border-border/40">
-                <div className="text-xs text-muted-foreground">SMA 50 / 200</div>
-                <div className="font-semibold text-foreground">{groundTruthData.sma50} / {groundTruthData.sma200}</div>
-              </div>
-              <div className="bg-background/60 p-2.5 rounded-lg border border-border/40">
-                <div className="text-xs text-muted-foreground">MACD Histogram</div>
-                <div className="font-semibold text-foreground">{groundTruthData.macd.histogram}</div>
-              </div>
-            </div>
+            )}
           </div>
         )}
       </div>

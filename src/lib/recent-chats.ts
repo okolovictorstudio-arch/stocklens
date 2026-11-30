@@ -1,4 +1,5 @@
 import type { RecentChat, ChatMessage } from "@/types/chat";
+import type { Market } from "@/types/stock";
 import { getOrCreateDeviceId } from "@/lib/device-id";
 
 const STORAGE_KEY = "stocklens_recent_chats_v1";
@@ -16,13 +17,20 @@ export function getRecentChats(): RecentChat[] {
   }
 }
 
-export function getSavedChatMessages(symbol: string): ChatMessage[] | null {
+export function getSavedChatMessages(symbol: string, market: Market = "US"): ChatMessage[] | null {
   if (typeof window === "undefined") return null;
   try {
-    const raw = localStorage.getItem(`stocklens_chat_${symbol.trim().toUpperCase()}`);
-    if (!raw) return null;
-    const parsed = JSON.parse(raw);
-    return Array.isArray(parsed) && parsed.length > 0 ? parsed : null;
+    const cleanSym = symbol.trim().toUpperCase();
+    const rawWithMarket = localStorage.getItem(`stocklens_chat_${market}_${cleanSym}`);
+    if (rawWithMarket) {
+      const parsed = JSON.parse(rawWithMarket);
+      if (Array.isArray(parsed) && parsed.length > 0) return parsed;
+    }
+
+    const rawLegacy = localStorage.getItem(`stocklens_chat_${cleanSym}`);
+    if (!rawLegacy) return null;
+    const parsedLegacy = JSON.parse(rawLegacy);
+    return Array.isArray(parsedLegacy) && parsedLegacy.length > 0 ? parsedLegacy : null;
   } catch {
     return null;
   }
@@ -52,7 +60,7 @@ function markTickersAsMigrated(tickers: string[]): void {
 }
 
 /**
- * Merges local and remote recent chats by ticker symbol.
+ * Merges local and remote recent chats by market and ticker symbol.
  * Preserves existing local chats if remote list is empty, and prioritizes
  * newer timestamps when a ticker exists in both sources.
  */
@@ -65,23 +73,26 @@ export function mergeRecentChats(
   // 1. Add all local chats first
   for (const c of localList) {
     if (!c?.symbol) continue;
-    const key = c.symbol.trim().toUpperCase();
-    map.set(key, c);
+    const market = c.market || "US";
+    const key = `${market}:${c.symbol.trim().toUpperCase()}`;
+    map.set(key, { ...c, market });
   }
 
   // 2. Merge remote chats
   for (const r of remoteList) {
     if (!r?.symbol) continue;
-    const key = r.symbol.trim().toUpperCase();
+    const market = r.market || "US";
+    const key = `${market}:${r.symbol.trim().toUpperCase()}`;
     const existing = map.get(key);
     if (!existing) {
-      map.set(key, r);
+      map.set(key, { ...r, market });
     } else {
       // Keep the record with the newer timestamp
       const newerTime = Math.max(existing.createdAt || 0, r.createdAt || 0);
       map.set(key, {
         id: r.id || existing.id,
-        symbol: key,
+        symbol: r.symbol.trim().toUpperCase(),
+        market,
         companyName: r.companyName || existing.companyName,
         createdAt: newerTime,
       });
@@ -103,7 +114,6 @@ export async function syncAndMigrateChats(
   const localChats = initialLocal && initialLocal.length > 0 ? initialLocal : getRecentChats();
   const deviceId = getOrCreateDeviceId();
   let remoteChats: RecentChat[] = [];
-  let migratedCount = 0;
 
   try {
     const res = await fetch(`/api/chats?deviceId=${encodeURIComponent(deviceId)}`, {
@@ -131,18 +141,23 @@ export async function syncAndMigrateChats(
   } catch {}
 
   // Check which local chats need migration to Supabase
-  const remoteSet = new Set(remoteChats.map((c) => c.symbol.toUpperCase()));
+  const remoteSet = new Set(
+    remoteChats.map((c) => `${c.market || "US"}:${c.symbol.toUpperCase()}`)
+  );
   const alreadyMigratedSet = new Set(getMigratedTickers());
 
-  const unmigrated = localChats.filter(
-    (c) => !remoteSet.has(c.symbol.toUpperCase()) && !alreadyMigratedSet.has(c.symbol.toUpperCase())
-  );
+  const unmigrated = localChats.filter((c) => {
+    const market = c.market || "US";
+    const compKey = `${market}:${c.symbol.toUpperCase()}`;
+    return !remoteSet.has(compKey) && !alreadyMigratedSet.has(compKey);
+  });
 
   if (unmigrated.length > 0) {
     const migrationPayload = unmigrated.slice(0, 20).map((c) => {
-      const messages = getSavedChatMessages(c.symbol) || undefined;
+      const messages = getSavedChatMessages(c.symbol, c.market || "US") || undefined;
       return {
         symbol: c.symbol,
+        market: c.market || "US",
         companyName: c.companyName,
         createdAt: c.createdAt,
         messages,
@@ -166,26 +181,11 @@ export async function syncAndMigrateChats(
         const migJson = await migrateRes.json().catch(() => ({}));
         if (migJson.success && Array.isArray(migJson.tickers)) {
           markTickersAsMigrated(migJson.tickers);
-          migratedCount = migJson.migratedCount ?? migJson.tickers.length;
         }
-      } else {
-        const errDetails = await migrateRes.json().catch(() => ({}));
-        console.warn("[recent-chats] Migration request error:", migrateRes.status, errDetails);
       }
     } catch (migErr) {
       console.warn("[recent-chats] Migration network error:", migErr);
     }
-  }
-
-  // Dev-only console message showing counts from each source and migration total
-  if (
-    process.env.NODE_ENV === "development" ||
-    (typeof window !== "undefined" &&
-      (window.location.hostname === "localhost" || window.location.hostname === "127.0.0.1"))
-  ) {
-    console.log(
-      `[StockLens Chats] Loaded: ${localChats.length} from localStorage, ${remoteChats.length} from Supabase. Migrated to Supabase: ${migratedCount}.`
-    );
   }
 
   return merged;
@@ -194,27 +194,31 @@ export async function syncAndMigrateChats(
 export function saveRecentChat(
   symbol: string,
   companyName: string,
-  messages?: ChatMessage[]
+  messages?: ChatMessage[],
+  market: Market = "US"
 ): RecentChat[] {
   if (typeof window === "undefined") return [];
   try {
     const cleanSym = symbol.trim().toUpperCase();
-    const existing = getRecentChats().filter((c) => c.symbol !== cleanSym);
+    const existing = getRecentChats().filter(
+      (c) => !(c.symbol === cleanSym && (c.market || "US") === market)
+    );
     const updated: RecentChat[] = [
       {
-        id: `chat_${cleanSym}_${Date.now()}`,
+        id: `chat_${market}_${cleanSym}_${Date.now()}`,
         symbol: cleanSym,
+        market,
         companyName,
         createdAt: Date.now(),
       },
       ...existing,
-    ].slice(0, 20); // up to 20 recent chats
+    ].slice(0, 20);
 
     localStorage.setItem(STORAGE_KEY, JSON.stringify(updated));
 
     if (messages && messages.length > 0) {
       try {
-        localStorage.setItem(`stocklens_chat_${cleanSym}`, JSON.stringify(messages));
+        localStorage.setItem(`stocklens_chat_${market}_${cleanSym}`, JSON.stringify(messages));
       } catch {}
     }
 
@@ -229,6 +233,7 @@ export function saveRecentChat(
       body: JSON.stringify({
         deviceId,
         symbol: cleanSym,
+        market,
         companyName,
         messages,
       }),
@@ -238,7 +243,7 @@ export function saveRecentChat(
           const errData = await res.json().catch(() => ({}));
           console.warn("[recent-chats] POST /api/chats failed:", res.status, errData);
         } else {
-          markTickersAsMigrated([cleanSym]);
+          markTickersAsMigrated([`${market}:${cleanSym}`]);
         }
         window.dispatchEvent(new Event("stocklens_recent_chats_updated"));
       })
@@ -252,27 +257,29 @@ export function saveRecentChat(
   }
 }
 
-export function removeRecentChat(symbol: string, id?: string): RecentChat[] {
+export function removeRecentChat(symbol: string, id?: string, market?: Market): RecentChat[] {
   if (typeof window === "undefined") return [];
   try {
     const cleanSym = symbol.trim().toUpperCase();
-    const updated = getRecentChats().filter((c) => c.symbol !== cleanSym);
+    const updated = getRecentChats().filter(
+      (c) => (id ? c.id !== id : !(c.symbol === cleanSym && (!market || c.market === market)))
+    );
     localStorage.setItem(STORAGE_KEY, JSON.stringify(updated));
 
-    try {
-      localStorage.removeItem(`stocklens_chat_${cleanSym}`);
-    } catch {}
-
-    try {
-      const migrated = getMigratedTickers().filter((t) => t !== cleanSym);
-      localStorage.setItem(MIGRATED_KEY, JSON.stringify(migrated));
-    } catch {}
+    if (market) {
+      localStorage.removeItem(`stocklens_chat_${market}_${cleanSym}`);
+    }
+    localStorage.removeItem(`stocklens_chat_${cleanSym}`);
 
     // Asynchronously delete from Supabase backend
     const deviceId = getOrCreateDeviceId();
-    const deleteUrl = id
+    let deleteUrl = id
       ? `/api/chats?id=${encodeURIComponent(id)}&deviceId=${encodeURIComponent(deviceId)}`
       : `/api/chats?symbol=${encodeURIComponent(cleanSym)}&deviceId=${encodeURIComponent(deviceId)}`;
+
+    if (market) {
+      deleteUrl += `&market=${encodeURIComponent(market)}`;
+    }
 
     fetch(deleteUrl, {
       method: "DELETE",

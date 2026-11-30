@@ -4,6 +4,7 @@
  * Caches up to 5 years of daily candles once per ticker to conserve API credits.
  */
 import { withCache, CACHE_TTL } from "@/lib/cache";
+import { fetchWithCircuitBreaker } from "@/lib/circuit-breaker";
 import type { CandleDataPoint, HistoricalCandlesResponse, TimeRange } from "@/types/stock";
 
 function getApiKey(): string | null {
@@ -105,7 +106,7 @@ export async function getFiveYearDailyCandles(
         cleanSymbol
       )}&interval=1day&outputsize=1260&apikey=${apiKey}`;
 
-      const res = await fetch(url);
+      const res = await fetchWithCircuitBreaker(url, { timeoutMs: 3000 });
       if (!res.ok) {
         return {
           symbol: cleanSymbol,
@@ -255,7 +256,7 @@ export async function getHistoricalCandles(
         cleanSymbol
       )}&interval=${interval}&outputsize=${outputsize}&apikey=${apiKey}`;
 
-      const res = await fetch(url);
+      const res = await fetchWithCircuitBreaker(url, { timeoutMs: 3000 });
       if (!res.ok) {
         return {
           symbol: cleanSymbol,

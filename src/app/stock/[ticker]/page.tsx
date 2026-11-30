@@ -2,6 +2,13 @@ import { Metadata } from "next";
 import Link from "next/link";
 import { ArrowLeft, AlertCircle } from "lucide-react";
 import { getStockQuote, getStockProfile, getStockFundamentals } from "@/lib/finnhub";
+import {
+  getNgxQuote,
+  getNgxProfile,
+  getNgxFundamentals,
+  isNgxSymbol,
+  getNgxCandlesForRange,
+} from "@/lib/ngx";
 import { getHistoricalCandles } from "@/lib/twelvedata";
 import { StockHeader } from "@/components/stock/StockHeader";
 import { PriceChartLazy } from "@/components/stock/PriceChartLazy";
@@ -20,7 +27,7 @@ export async function generateMetadata({ params }: PageProps): Promise<Metadata>
   const cleanTicker = ticker.toUpperCase();
   return {
     title: `${cleanTicker} Stock Price, Indicators & Fundamentals — StockLens`,
-    description: `Track real-time quotes, technical chart overlays (SMA, EMA, RSI, MACD), verified fundamentals, and AI analysis for ${cleanTicker}.`,
+    description: `Track real-time quotes, technical chart overlays, verified fundamentals, and plain-language analysis for ${cleanTicker}.`,
   };
 }
 
@@ -28,12 +35,20 @@ export default async function StockDetailPage({ params }: PageProps) {
   const { ticker } = await params;
   const cleanTicker = ticker.toUpperCase();
 
+  const isNG = await isNgxSymbol(cleanTicker);
+
   // Fetch stock quote, profile, and fundamentals in parallel on the server
-  const [quote, profile, fundamentals] = await Promise.all([
-    getStockQuote(cleanTicker),
-    getStockProfile(cleanTicker),
-    getStockFundamentals(cleanTicker),
-  ]);
+  const [quote, profile, fundamentals] = await (isNG
+    ? Promise.all([
+        getNgxQuote(cleanTicker),
+        getNgxProfile(cleanTicker),
+        getNgxFundamentals(cleanTicker),
+      ])
+    : Promise.all([
+        getStockQuote(cleanTicker),
+        getStockProfile(cleanTicker),
+        getStockFundamentals(cleanTicker),
+      ]));
 
   // Invalid or Unsupported Symbol View
   if (!quote) {
@@ -49,7 +64,7 @@ export default async function StockDetailPage({ params }: PageProps) {
           Ticker &quot;{cleanTicker}&quot; Not Found
         </h1>
         <p className="mt-3 max-w-md mx-auto text-sm text-muted-foreground leading-relaxed">
-          We couldn&apos;t retrieve quote data for this symbol. Finnhub&apos;s free tier supports major US equities (NYSE, NASDAQ). Please check the symbol or explore popular tickers.
+          We couldn&apos;t retrieve quote data for this symbol. StockLens supports major US equities (NYSE, NASDAQ) and Nigerian equities (NGX). Please check the symbol or explore popular tickers below.
         </p>
 
         <div className="mt-6 flex flex-wrap items-center justify-center gap-3">
@@ -60,7 +75,7 @@ export default async function StockDetailPage({ params }: PageProps) {
             <ArrowLeft className="size-3.5" />
             <span>Back to Dashboard</span>
           </Link>
-          {["AAPL", "NVDA", "MSFT", "GOOGL", "AMZN"].map((sym) => (
+          {["AAPL", "NVDA", "DANGCEM", "MTNN", "MSFT"].map((sym) => (
             <Link
               key={sym}
               href={`/stock/${sym}`}
@@ -74,12 +89,10 @@ export default async function StockDetailPage({ params }: PageProps) {
     );
   }
 
-  // Fetch initial 1M candles on the server (cached ~15 min)
-  const initialCandlesResponse = await getHistoricalCandles(
-    cleanTicker,
-    "1M",
-    quote.currentPrice
-  );
+  // Fetch initial candles on the server
+  const initialCandlesResponse = isNG
+    ? await getNgxCandlesForRange(cleanTicker, "1M")
+    : await getHistoricalCandles(cleanTicker, "1M", quote.currentPrice);
 
   return (
     <div className="mx-auto max-w-7xl px-4 sm:px-6 py-6 sm:py-8 space-y-8">
@@ -97,7 +110,7 @@ export default async function StockDetailPage({ params }: PageProps) {
       {/* Stock Header Card */}
       <StockHeader quote={quote} profile={profile} />
 
-      {/* Interactive Candlestick / Line Chart with Overlays & Oscillators */}
+      {/* Interactive Candlestick / Line Chart */}
       <PriceChartLazy
         symbol={cleanTicker}
         initialRange="1M"
@@ -106,16 +119,20 @@ export default async function StockDetailPage({ params }: PageProps) {
         initialRateLimited={initialCandlesResponse.isRateLimited}
         initialErrorMessage={initialCandlesResponse.errorMessage}
         isMockData={initialCandlesResponse.isMock}
+        market={isNG ? "NG" : "US"}
+        lastUpdated={initialCandlesResponse.lastUpdated}
       />
 
-      {/* Fundamentals & Earnings Grid */}
-      <FundamentalsGrid
-        fundamentals={fundamentals}
-        currentPrice={quote.currentPrice}
-      />
+      {/* Fundamentals & Earnings Grid (Hidden for NGX stocks) */}
+      {!isNG && (
+        <FundamentalsGrid
+          fundamentals={fundamentals}
+          currentPrice={quote.currentPrice}
+        />
+      )}
 
-      {/* AI Analysis & Metric Interpretation */}
-      <AIAnalysisCard symbol={cleanTicker} />
+      {/* AI Analysis & Metric Interpretation (Stopgap neutral card for NGX) */}
+      <AIAnalysisCard symbol={cleanTicker} market={isNG ? "NG" : "US"} />
     </div>
   );
 }

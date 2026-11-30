@@ -18,7 +18,9 @@ interface NormalizedCompareChartProps {
   nameA: string;
   symbolB: string;
   nameB: string;
-  normalizedData: Record<"1Y" | "3Y" | "5Y", NormalizedComparisonResult>;
+  normalizedData: Record<string, NormalizedComparisonResult>;
+  isCrossMarket?: boolean;
+  isNg?: boolean;
 }
 
 export function NormalizedCompareChart({
@@ -27,6 +29,8 @@ export function NormalizedCompareChart({
   symbolB,
   nameB,
   normalizedData,
+  isCrossMarket = false,
+  isNg = false,
 }: NormalizedCompareChartProps) {
   const { resolvedTheme } = useTheme();
   const isDark = resolvedTheme === "dark";
@@ -36,7 +40,13 @@ export function NormalizedCompareChart({
   const seriesARef = React.useRef<ISeriesApi<"Line"> | null>(null);
   const seriesBRef = React.useRef<ISeriesApi<"Line"> | null>(null);
 
-  const [activeRange, setActiveRange] = React.useState<"1Y" | "3Y" | "5Y">("1Y");
+  const availableRanges = React.useMemo(() => {
+    return (["1Y", "2Y", "3Y", "5Y"] as const).filter((rng) => !!normalizedData[rng]);
+  }, [normalizedData]);
+
+  const [selectedRange, setSelectedRange] = React.useState<"1Y" | "2Y" | "3Y" | "5Y">("1Y");
+  const activeRange = normalizedData[selectedRange] ? selectedRange : (availableRanges[0] || "1Y");
+
   const [hoveredPoint, setHoveredPoint] = React.useState<NormalizedDataPoint | null>(null);
 
   const activeResult = normalizedData[activeRange];
@@ -207,16 +217,16 @@ export function NormalizedCompareChart({
           </p>
         </div>
 
-        {/* Range Buttons (1Y / 3Y / 5Y) - Min 44px tap targets */}
+        {/* Dynamic Range Buttons (1Y, 2Y, 3Y, 5Y) - Min 44px tap targets */}
         <div className="inline-flex items-center gap-1.5 rounded-xl border border-border bg-muted/30 p-1 self-start sm:self-auto">
-          {(["1Y", "3Y", "5Y"] as const).map((rng) => {
+          {availableRanges.map((rng) => {
             const isActive = activeRange === rng;
             return (
               <button
                 key={rng}
                 type="button"
                 onClick={() => {
-                  setActiveRange(rng);
+                  setSelectedRange(rng);
                   setHoveredPoint(null);
                 }}
                 className={`min-h-[44px] min-w-[44px] px-3.5 py-1.5 rounded-lg text-sm font-semibold transition-all cursor-pointer ${
@@ -231,6 +241,25 @@ export function NormalizedCompareChart({
           })}
         </div>
       </div>
+
+      {/* Cross-Market & Data Plan Disclaimers */}
+      {(isCrossMarket || activeResult?.isCrossMarket) && (
+        <div className="flex items-start gap-2.5 rounded-xl border border-sky-500/30 bg-sky-500/10 p-3 text-xs sm:text-sm text-sky-900 dark:text-sky-200">
+          <Info className="size-4.5 shrink-0 text-sky-600 dark:text-sky-400 mt-0.5" />
+          <p className="leading-relaxed font-medium">
+            Currencies differ and exchange-rate changes are not included. Compare percentage growth side by side.
+          </p>
+        </div>
+      )}
+
+      {isNg && (
+        <div className="flex items-start gap-2.5 rounded-xl border border-border/60 bg-muted/20 p-2.5 text-xs text-muted-foreground">
+          <Info className="size-4 shrink-0 mt-0.5" />
+          <p className="leading-relaxed">
+            Prices come from the free data plan. Days without a price change may be missing.
+          </p>
+        </div>
+      )}
 
       {/* Truncation / Overlapping Period Notice */}
       {activeResult?.isTruncated && activeResult.truncationNotice && (
