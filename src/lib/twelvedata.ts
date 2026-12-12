@@ -106,7 +106,7 @@ export async function getFiveYearDailyCandles(
         cleanSymbol
       )}&interval=1day&outputsize=1260&apikey=${apiKey}`;
 
-      const res = await fetchWithCircuitBreaker(url, { timeoutMs: 3000 });
+      const res = await fetchWithCircuitBreaker(url, { timeoutMs: 8000 });
       if (!res.ok) {
         return {
           symbol: cleanSymbol,
@@ -256,7 +256,7 @@ export async function getHistoricalCandles(
         cleanSymbol
       )}&interval=${interval}&outputsize=${outputsize}&apikey=${apiKey}`;
 
-      const res = await fetchWithCircuitBreaker(url, { timeoutMs: 3000 });
+      const res = await fetchWithCircuitBreaker(url, { timeoutMs: 8000 });
       if (!res.ok) {
         return {
           symbol: cleanSymbol,

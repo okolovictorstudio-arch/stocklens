@@ -418,7 +418,7 @@ async function fetchItickDirect(symbol: string): Promise<NgxHistoryEnvelope> {
         token: apiKey,
         Accept: "application/json",
       },
-      timeoutMs: 3000,
+      timeoutMs: 8000,
     });
 
     if (!res.ok) {

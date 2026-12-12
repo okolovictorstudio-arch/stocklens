@@ -3,10 +3,10 @@ import Link from "next/link";
 import { ArrowLeft, AlertCircle } from "lucide-react";
 import { getStockQuote, getStockProfile, getStockFundamentals } from "@/lib/finnhub";
 import {
-  getNgxQuote,
-  getNgxProfile,
-  getNgxFundamentals,
-  isNgxSymbol,
+  lookupNgxCompany,
+  buildNgxQuote,
+  buildNgxProfile,
+  buildNgxFundamentals,
   getNgxCandlesForRange,
 } from "@/lib/ngx";
 import { getHistoricalCandles } from "@/lib/twelvedata";
@@ -35,20 +35,21 @@ export default async function StockDetailPage({ params }: PageProps) {
   const { ticker } = await params;
   const cleanTicker = ticker.toUpperCase();
 
-  const isNG = await isNgxSymbol(cleanTicker);
+  const ngxLookup = await lookupNgxCompany(cleanTicker);
+  const isNG = Boolean(ngxLookup.company);
 
   // Fetch stock quote, profile, and fundamentals in parallel on the server
-  const [quote, profile, fundamentals] = await (isNG
-    ? Promise.all([
-        getNgxQuote(cleanTicker),
-        getNgxProfile(cleanTicker),
-        getNgxFundamentals(cleanTicker),
-      ])
-    : Promise.all([
+  const [quote, profile, fundamentals] = isNG && ngxLookup.company
+    ? [
+        buildNgxQuote(ngxLookup.company),
+        buildNgxProfile(ngxLookup.company),
+        buildNgxFundamentals(cleanTicker, ngxLookup.company),
+      ]
+    : await Promise.all([
         getStockQuote(cleanTicker),
         getStockProfile(cleanTicker),
         getStockFundamentals(cleanTicker),
-      ]));
+      ]);
 
   // Invalid or Unsupported Symbol View
   if (!quote) {
