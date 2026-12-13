@@ -2,10 +2,10 @@ import { NextRequest, NextResponse } from "next/server";
 import { getStockQuote, getStockProfile, getStockFundamentals } from "@/lib/finnhub";
 import { getHistoricalCandles, getFiveYearDailyCandles } from "@/lib/twelvedata";
 import {
-  getNgxQuote,
-  getNgxProfile,
-  getNgxFundamentals,
-  isNgxSymbol,
+  lookupNgxCompany,
+  buildNgxQuote,
+  buildNgxProfile,
+  buildNgxFundamentals,
   getNgxCandlesForRange,
   getNgxHistory,
 } from "@/lib/ngx";
@@ -47,23 +47,30 @@ export async function GET(request: NextRequest) {
 
   try {
     // 1. Determine market: if explicitly 'NG', or if not specified and exists in NGX list
-    const isNgx = rawMarket === "NG" || (rawMarket !== "US" && (await isNgxSymbol(symbol)));
+    const ngxLookup = rawMarket !== "US" ? await lookupNgxCompany(symbol) : null;
+    const isNgx = rawMarket === "NG" || (rawMarket !== "US" && Boolean(ngxLookup?.company));
 
     if (isNgx) {
-      const [quote, profile, fundamentals, candlesRes, historyEnvelope] = await Promise.all([
-        getNgxQuote(symbol),
-        getNgxProfile(symbol),
-        getNgxFundamentals(symbol),
-        getNgxCandlesForRange(symbol, "1M"),
-        getNgxHistory(symbol),
-      ]);
+      const company = ngxLookup?.company ?? null;
 
-      if (!quote) {
+      if (!company) {
+        const reason =
+          ngxLookup?.failureReason ||
+          (ngxLookup && ngxLookup.totalCompanies === 0 ? "empty_list" : "symbol_not_found");
+        console.warn(`[API /api/stock] Quote failed for NGX ${symbol}: ${reason}`);
         return NextResponse.json(
           { error: `Unable to find quote for Nigerian stock ${symbol}.` },
           { status: 404 }
         );
       }
+
+      const quote = buildNgxQuote(company);
+      const profile = buildNgxProfile(company);
+      const fundamentals = buildNgxFundamentals(symbol, company);
+      const [candlesRes, historyEnvelope] = await Promise.all([
+        getNgxCandlesForRange(symbol, "1M"),
+        getNgxHistory(symbol),
+      ]);
 
       const responseData: StockDetailsResponse = {
         symbol,

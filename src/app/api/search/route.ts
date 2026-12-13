@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { searchSymbols } from "@/lib/finnhub";
-import { searchNgxCompanies, isNgxSymbol } from "@/lib/ngx";
+import { getNgxCompanies } from "@/lib/ngx";
 import type { SearchResultItem } from "@/types/stock";
 
 export async function GET(request: NextRequest) {
@@ -13,22 +13,34 @@ export async function GET(request: NextRequest) {
 
   try {
     const cleanQuery = q.trim();
+    const upperQuery = cleanQuery.toUpperCase();
 
-    // Make sure no US data provider (Finnhub) is called with a Nigerian ticker
-    const isNgx = await isNgxSymbol(cleanQuery);
+    // Load NGX list once and avoid calling US provider (Finnhub) for Nigerian tickers
+    const ngxEnvelope = await getNgxCompanies().catch(() => null);
+    const ngxCompanies = ngxEnvelope?.companies ?? [];
+    const isNgx = ngxCompanies.some((c) => c.symbol.toUpperCase() === upperQuery);
 
-    const [usResults, ngxResults] = await Promise.all([
-      isNgx
-        ? Promise.resolve([] as SearchResultItem[])
-        : searchSymbols(cleanQuery).catch((err) => {
-            console.warn("[API /api/search] Finnhub error:", err);
-            return [] as SearchResultItem[];
-          }),
-      searchNgxCompanies(cleanQuery).catch((err) => {
-        console.warn("[API /api/search] NGX search error:", err);
-        return [] as SearchResultItem[];
-      }),
-    ]);
+    const ngxResults: SearchResultItem[] = ngxCompanies
+      .filter(
+        (c) =>
+          c.symbol.toUpperCase().includes(upperQuery) ||
+          c.name.toUpperCase().includes(upperQuery)
+      )
+      .slice(0, 8)
+      .map((c) => ({
+        symbol: c.symbol,
+        displaySymbol: c.symbol,
+        description: c.name,
+        type: "NGX Common Stock",
+        market: "NG",
+      }));
+
+    const usResults = isNgx
+      ? ([] as SearchResultItem[])
+      : await searchSymbols(cleanQuery).catch((err) => {
+          console.warn("[API /api/search] Finnhub error:", err);
+          return [] as SearchResultItem[];
+        });
 
     // Ensure market tags are explicitly assigned
     const taggedUs: SearchResultItem[] = usResults.map((item) => ({
@@ -36,13 +48,7 @@ export async function GET(request: NextRequest) {
       market: "US",
     }));
 
-    const taggedNgx: SearchResultItem[] = ngxResults.map((item) => ({
-      ...item,
-      market: "NG",
-    }));
-
-    // If query matches NGX ticker or company exactly or closely, show NGX alongside US
-    const merged: SearchResultItem[] = [...taggedNgx, ...taggedUs];
+    const merged: SearchResultItem[] = [...ngxResults, ...taggedUs];
 
     return NextResponse.json({ results: merged });
   } catch (err) {
